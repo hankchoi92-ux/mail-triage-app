@@ -90,7 +90,7 @@ textarea{min-height:110px;resize:vertical}
 'use strict';
 const $ = s => document.querySelector(s);
 const LS = window.localStorage;
-const SUMC = {}; // 카드의 AI 요약 결과(이 화면을 연 동안만)
+const SUMC = {}, BODYC = {}, OPENB = {}, OPENS = {}, SUMLOAD = {}, CARDUI = {}; // 카드의 본문·AI 요약 내용과 펼침 상태(이 화면을 연 동안 유지)
 let syncing = false, stMsg = '', stErr = false, stTimer = null;
 let items = (() => { try { return LS.getItem('tk') ? JSON.parse(LS.getItem('cache') || '[]') : []; } catch (e) { return []; } })(), tab = 'todo', busy = false, timer = null; let watchWarn = '';
 let locked = !!window.localStorage.getItem('fid'), hiddenAt = 0;
@@ -173,26 +173,37 @@ function card(i) {
   const REC = { '삭제': '추천: 삭제(휴지통)', '보관': i.labelRec ? '추천: 보관 → ' + i.labelRec : '추천: 보관 (폴더 선택)', '답장': '추천: 답장 필요' };
   const who = el('div', { class: 'who' }, el('b', {}, i.senderName || i.from),
     el('button', { class: 'badge' + (i.relation ? '' : ' new'), style: 'background:none;color:inherit', onclick: () => relationSheet(i) }, (i.relation || '관계 미등록') + ' ✎'));
+  // 본문·요약은 화면이 다시 그려져도(30초 갱신 등) 펼친 상태와 내용을 유지한다
   const bodyBox = el('div', { class: 'full', style: 'display:none' });
-  const toggle = el('button', { class: 'lnk', onclick: async () => {
-    if (bodyBox.style.display === 'block') { bodyBox.style.display = 'none'; toggle.textContent = '본문 보기'; return; }
-    toggle.textContent = '불러오는 중…';
-    try {
-      const j = await api('body', { thread: i.thread });
-      bodyBox.textContent = j.body + (j.truncated ? '\n…(이하 생략, Gmail에서 전체 보기)' : '') + (j.attachments.length ? '\n\n📎 ' + j.attachments.join(', ') : '');
-      bodyBox.style.display = 'block'; toggle.textContent = '본문 접기';
-    } catch (e) { toast(e.message); toggle.textContent = '본문 보기'; }
-  } }, '본문 보기');
   const sumBox = el('div', { class: 'full', style: 'display:none' });
-  const sumBtn = el('button', { class: 'lnk', onclick: async () => {
-    if (sumBox.style.display === 'block') { sumBox.style.display = 'none'; sumBtn.textContent = 'AI 요약'; return; }
-    if (SUMC[i.thread]) { sumBox.textContent = SUMC[i.thread]; sumBox.style.display = 'block'; sumBtn.textContent = 'AI 요약 접기'; return; }
-    sumBtn.textContent = '요약 중…'; sumBox.textContent = '⏳ 요약을 만들고 있어요…'; sumBox.style.display = 'block';
+  const toggle = el('button', { class: 'lnk' }, '본문 보기');
+  const sumBtn = el('button', { class: 'lnk' }, 'AI 요약');
+  const paintBody = () => { const on = !!(OPENB[i.thread] && BODYC[i.thread] !== undefined); bodyBox.textContent = on ? BODYC[i.thread] : ''; bodyBox.style.display = on ? 'block' : 'none'; toggle.textContent = on ? '본문 접기' : '본문 보기'; };
+  const paintSum = () => { const on = !!OPENS[i.thread]; sumBox.textContent = SUMC[i.thread] !== undefined ? SUMC[i.thread] : (on ? '⏳ 요약을 만들고 있어요…' : ''); sumBox.style.display = on ? 'block' : 'none'; sumBtn.textContent = on ? (SUMC[i.thread] !== undefined ? 'AI 요약 접기' : '요약 중…') : 'AI 요약'; };
+  CARDUI[i.thread] = { paintBody, paintSum };
+  toggle.addEventListener('click', async () => {
+    if (OPENB[i.thread]) { OPENB[i.thread] = false; return paintBody(); }
+    if (BODYC[i.thread] === undefined) {
+      toggle.textContent = '불러오는 중…';
+      try {
+        const j = await api('body', { thread: i.thread });
+        BODYC[i.thread] = j.body + (j.truncated ? '\n…(이하 생략, Gmail에서 전체 보기)' : '') + (j.attachments.length ? '\n\n📎 ' + j.attachments.join(', ') : '');
+      } catch (e) { toast(e.message); return paintBody(); }
+    }
+    OPENB[i.thread] = true; (CARDUI[i.thread] || {}).paintBody && CARDUI[i.thread].paintBody();
+  });
+  sumBtn.addEventListener('click', async () => {
+    if (OPENS[i.thread]) { OPENS[i.thread] = false; return paintSum(); }
+    OPENS[i.thread] = true; paintSum();
+    if (SUMC[i.thread] !== undefined || SUMLOAD[i.thread]) return;
+    SUMLOAD[i.thread] = true;
     try {
-      const out = await askAI(i.thread, 'summary', '', [], n => { sumBox.textContent = '⏳ 요약을 만들고 있어요… ' + ((n + 1) * 3) + '초'; });
-      SUMC[i.thread] = out; sumBox.textContent = out; sumBtn.textContent = 'AI 요약 접기';
-    } catch (e) { sumBox.style.display = 'none'; sumBtn.textContent = 'AI 요약'; toast(e.message); }
-  } }, 'AI 요약');
+      const out = await askAI(i.thread, 'summary', '', [], n => { if (SUMC[i.thread] === undefined && OPENS[i.thread]) { const u = CARDUI[i.thread]; if (u) { /* 진행 초만 갱신 */ } } });
+      SUMC[i.thread] = out;
+    } catch (e) { OPENS[i.thread] = false; toast(e.message); }
+    finally { SUMLOAD[i.thread] = false; (CARDUI[i.thread] || {}).paintSum && CARDUI[i.thread].paintSum(); }
+  });
+  paintBody(); paintSum();
   const recBadge = i.rec ? el('span', { class: 'badge ' + i.rec }, REC[i.rec] || ('추천 ' + i.rec)) : null;
   if (recBadge) RECBADGE[i.thread] = recBadge; // 화면이 다시 그려져도 가장 최근 배지를 갱신한다
   if (recBadge && i.rec === '보관' && !i.labelRec && i.status !== '연락처확인') {
