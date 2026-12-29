@@ -442,18 +442,21 @@ async function toggleFaceId() {
     LS.setItem('fid', b64(cred.rawId)); toast('Face ID 잠금을 켰습니다'); render();
   } catch (e) { toast('Face ID 등록 실패: ' + (e.name || e.message)); }
 }
-async function unlock() {
+async function unlock(auto) {
+  if (unlock.busy) return; unlock.busy = true;
   try {
     await navigator.credentials.get({ publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)), userVerification: 'required', timeout: 60000,
       allowCredentials: [{ type: 'public-key', id: unb64(LS.getItem('fid')), transports: ['internal'] }] } });
     locked = false; render(); refresh(true); startTimer();
-  } catch (e) { toast('잠금 해제 실패: ' + (e.name || e.message)); }
+  } catch (e) { if (!auto) toast('잠금 해제 실패: ' + (e.name || e.message)); }
+  unlock.busy = false;
 }
 function renderLock(app) {
-  app.append(el('div', { class: 'login' }, el('h1', {}, '메일 정리'),
-    el('p', {}, 'Face ID로 잠겨 있습니다.'),
-    el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: unlock }, 'Face ID로 열기')),
+  setTimeout(() => unlock(true), 150); // 자동 시도(iOS가 막으면 조용히 실패, 화면을 아무 데나 눌러도 실행)
+  app.append(el('div', { class: 'login', onclick: e => { if (!e.target.closest('.lnk')) unlock(false); } }, el('h1', {}, '메일 정리'),
+    el('p', {}, 'Face ID로 잠겨 있습니다. 화면을 누르세요.'),
+    el('div', { class: 'btns' }, el('button', { class: 'pri' }, 'Face ID로 열기')),
     el('p', { style: 'margin-top:28px' }, el('button', { class: 'lnk', onclick: () => {
       if (confirm('이 기기의 로그인 정보와 Face ID 설정을 지웁니다. 다시 로그인해야 합니다. 계속할까요?')) { LS.removeItem('fid'); LS.removeItem('tk'); locked = false; render(); }
     } }, 'Face ID가 안 될 때: 로그아웃'))));
