@@ -131,7 +131,7 @@ async function refresh(quiet) {
   refresh.first = false;
   if (show) { clearTimeout(stTimer); syncing = true; stMsg = '새로 가져오는 중…'; stErr = false; render(); }
   let ok = true;
-  try { if (show) { try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
+  try { if (show) { try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; try { const live = new Set(items.map(x => 'cc_' + x.thread)); Object.keys(LS).filter(k => k.startsWith('cc_') && !live.has(k)).forEach(k => LS.removeItem(k)); } catch (e) {} try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
   catch (e) { ok = false; toast(e.message); stMsg = '오류: ' + e.message; stErr = true; }
   busy = false; syncing = false;
   if (show) { if (ok) { stMsg = '새로고침 완료'; stErr = false; } stTimer = setTimeout(() => { stMsg = ''; stErr = false; if (!locked) render(); }, ok ? 1800 : 5000); } else if (ok) stMsg = '';
@@ -212,7 +212,7 @@ function card(i) {
 }
 
 async function act(label, action, data) {
-  try { toast(label + '…'); const j = await api(action, data); await refresh(true); return j; }
+  try { toast(label + '…'); const j = await api(action, data); if (action === 'decide' && (data.decision === '삭제' || data.decision === '보관')) LS.removeItem('cc_' + data.thread); await refresh(true); return j; }
   catch (e) { toast(e.message); }
 }
 function decide(i, d) {
@@ -312,6 +312,9 @@ function parseJson(t) {
 
 function claudeSheet(i) {
   const hist = [];
+  const CK = 'cc_' + i.thread; // 상담 내용은 이 기기에 저장해 두고, 삭제·보관하면 지운다
+  let store = []; try { store = JSON.parse(LS.getItem(CK) || '[]'); } catch (e) {}
+  const remember = m => { store.push(m); try { LS.setItem(CK, JSON.stringify(store.slice(-40))); } catch (e) {} };
   const log = el('div', { class: 'msgs' });
   const input = el('input', { placeholder: '이 메일에 대해 무엇이든 물어보세요' });
   const say = (cls, t) => { const m = el('div', { class: 'm ' + cls }, t); log.append(m); log.scrollTop = log.scrollHeight; return m; };
@@ -322,8 +325,8 @@ function claudeSheet(i) {
     try {
       const out = await askAI(i.thread, kind, text, hist, n => { w.textContent = '⏳ ' + label + '… ' + ((n + 1) * 3) + '초'; });
       w.remove();
-      if (kind === 'events') return showEvents(out);
-      say('a', out); hist.push({ role: 'assistant', text: out });
+      if (kind === 'events') { remember({ c: 'ev', x: out }); return showEvents(out); }
+      say('a', out); hist.push({ role: 'assistant', text: out }); remember({ c: 'a', x: out });
     } catch (e) { w.textContent = '⚠ ' + e.message; }
     finally { working = false; }
   };
@@ -379,12 +382,13 @@ function claudeSheet(i) {
         try {
           const r = await api('calAdd', { thread: i.thread, events: picked });
           toast('캘린더에 ' + r.created.length + '건 추가' + (r.skipped.length ? ' (중복 ' + r.skipped.length + '건 제외)' : ''));
+          store = store.filter(m => m.c !== 'ev'); try { LS.setItem(CK, JSON.stringify(store)); } catch (e) {}
           closeSheet(); // 완료되면 창을 닫는다
         } catch (e) { toast(e.message); ev.target.disabled = false; }
       } }, '캘린더에 추가')));
     log.append(wrap); log.scrollTop = log.scrollHeight;
   };
-  const send = () => { const t = input.value.trim(); if (!t) return; input.value = ''; say('u', t); run('chat', '답변 작성 중', t).then(() => {}); hist.push({ role: 'user', text: t }); };
+  const send = () => { const t = input.value.trim(); if (!t) return; input.value = ''; say('u', t); remember({ c: 'u', x: t }); run('chat', '답변 작성 중', t).then(() => {}); hist.push({ role: 'user', text: t }); };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
   openSheet(el('h2', {}, '🤖 Claude 상담'), el('div', { class: 'from' }, (i.senderName || i.from) + ' · ' + i.subject),
     el('div', { class: 'chips', style: 'margin-top:8px' },
@@ -393,6 +397,7 @@ function claudeSheet(i) {
     log, el('div', { class: 'g', style: 'display:flex;gap:6px' }, input, el('button', { class: 'b pri', style: 'flex:0 0 72px', onclick: send }, '보내기')),
     el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '닫기')),
     el('div', { class: 'state', style: 'color:var(--sub)' }, 'Claude는 이 메일 내용만 보고 답하며, 발송·삭제·일정 등록은 직접 버튼을 눌러야 실행됩니다.'));
+  (async () => { for (const m of store.slice()) { if (m.c === 'ev') await showEvents(m.x); else { say(m.c, m.x); hist.push({ role: m.c === 'u' ? 'user' : 'assistant', text: m.x }); } } })();
 }
 
 const TONES = ['정중한 존댓말', '격식체 존댓말', '친근한 존댓말', '간결한 존댓말', '친근한 반말'];
