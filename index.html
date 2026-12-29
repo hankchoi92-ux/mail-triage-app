@@ -94,7 +94,7 @@ const SUMC = {}; // 카드의 AI 요약 결과(이 화면을 연 동안만)
 let syncing = false, stMsg = '', stErr = false, stTimer = null;
 let items = (() => { try { return LS.getItem('tk') ? JSON.parse(LS.getItem('cache') || '[]') : []; } catch (e) { return []; } })(), tab = 'todo', busy = false, timer = null; let watchWarn = '';
 let locked = !!window.localStorage.getItem('fid'), hiddenAt = 0;
-const LBLREC = {}; let LBLQ = [];
+const LBLREC = (() => { try { return JSON.parse(LS.getItem('lblrec') || '{}'); } catch (e) { return {}; } })(), RECBADGE = {}; let LBLQ = []; // 추천 폴더는 이 기기에도 저장해 다시 열어도 바로 보이게 한다
 async function runLblQ() { const q = LBLQ; LBLQ = []; for (const f of q) await f(); }
 
 function el(tag, attrs, ...kids) {
@@ -194,10 +194,14 @@ function card(i) {
     } catch (e) { sumBox.style.display = 'none'; sumBtn.textContent = 'AI 요약'; toast(e.message); }
   } }, 'AI 요약');
   const recBadge = i.rec ? el('span', { class: 'badge ' + i.rec }, REC[i.rec] || ('추천 ' + i.rec)) : null;
+  if (recBadge) RECBADGE[i.thread] = recBadge; // 화면이 다시 그려져도 가장 최근 배지를 갱신한다
   if (recBadge && i.rec === '보관' && !i.labelRec && i.status !== '연락처확인') {
     const hit = LBLREC[i.thread];
     if (hit !== undefined) { if (hit) recBadge.textContent = '추천: 보관 → ' + hit; }
-    else LBLQ.push(async () => { try { const r = await api('labelRec', { thread: i.thread }); LBLREC[i.thread] = r.label || ''; i.labelRec = r.label || i.labelRec; if (r.label) recBadge.textContent = '추천: 보관 → ' + r.label; } catch (e) {} });
+    else LBLQ.push(async () => { try {
+      const r = await api('labelRec', { thread: i.thread }); LBLREC[i.thread] = r.label || ''; i.labelRec = r.label || i.labelRec;
+      if (r.label) { try { const o = Object.assign({}, LBLREC); Object.keys(o).forEach(k => { if (!o[k]) delete o[k]; }); LS.setItem('lblrec', JSON.stringify(o)); } catch (e) {} const b = RECBADGE[i.thread]; if (b) b.textContent = '추천: 보관 → ' + r.label; }
+    } catch (e) {} });
   }
   const c = el('div', { class: 'card' },
     el('div', { class: 'meta' }, i.date, recBadge, i.status ? el('span', { class: 'badge' }, i.status) : null),
