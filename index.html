@@ -30,6 +30,8 @@ header .tools{display:flex;gap:10px}
 nav{display:flex;gap:4px}
 nav button{flex:1;background:none;border:0;color:rgba(255,255,255,.75);padding:9px 4px;font-size:15px;border-bottom:3px solid transparent}
 nav .n{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;margin-left:5px;border-radius:99px;background:#dc2626;color:#fff;font-size:12px;font-weight:700;line-height:1}
+nav .n.g{background:#6b7280}
+nav button.fu{flex:0 0 auto;font-size:13px;padding:9px 8px}
 nav button.on{color:#fff;border-color:#fff;font-weight:600}
 main{padding:10px;max-width:720px;margin:0 auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
@@ -137,16 +139,16 @@ async function refresh(quiet) {
   refresh.first = false;
   if (show) { clearTimeout(stTimer); syncing = true; stMsg = '새로 가져오는 중…'; stErr = false; render(); }
   let ok = true;
-  try { if (show) { try { await api('sync', quiet ? {} : { manual: true }); } catch (e) {} } const lr = await api('list'); items = overlayList(lr.items); try { const live = new Set(items.map(x => 'cc_' + x.thread)); Object.keys(LS).filter(k => k.startsWith('cc_') && !live.has(k)).forEach(k => LS.removeItem(k)); } catch (e) {} try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
+  try { if (show) { try { await api('sync', quiet ? {} : { manual: true }); } catch (e) {} if (!quiet) followScanSoon(true); } const lr = await api('list'); items = overlayList(lr.items); try { const live = new Set(items.map(x => 'cc_' + x.thread)); Object.keys(LS).filter(k => k.startsWith('cc_') && !live.has(k)).forEach(k => LS.removeItem(k)); } catch (e) {} try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
   catch (e) { ok = false; toast(e.message); stMsg = '오류: ' + e.message; stErr = true; }
-  busy = false; syncing = false;
+  busy = false; syncing = false; if (ok) loadFollow();
   if (show) { if (ok) { stMsg = '새로고침 완료'; stErr = false; } stTimer = setTimeout(() => { stMsg = ''; stErr = false; if (!locked) render(); }, ok ? 1800 : 5000); } else if (ok) stMsg = '';
   render();
 }
 
 function render() {
   const app = $('#app'); app.textContent = '';
-  if (!LS.getItem('tk')) { LS.removeItem('cache'); items = []; return renderLogin(app); }
+  if (!LS.getItem('tk')) { LS.removeItem('cache'); LS.removeItem('follow'); items = []; FOLLOW = []; return renderLogin(app); }
   if (locked && LS.getItem('fid')) return renderLock(app);
   if (autoView) return renderAutoLog(app);
   const cnt = { todo: 0, draft: 0, wait: 0 };
@@ -156,13 +158,53 @@ function render() {
     el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('div', { class: 'tools' }, el('button', { class: 'ib', onclick: openAutoLog, 'aria-label': '최근 자동 처리', title: '최근 자동 처리' }, '🗂'), el('button', { class: 'ib', onclick: togglePush, 'aria-label': pushOn ? '알림 끄기' : '알림 켜기', title: pushOn ? '알림 끄기' : '알림 켜기' }, pushOn ? '🔔' : '🔕'), window.PublicKeyCredential ? el('button', { class: 'ib', onclick: toggleFaceId, 'aria-label': LS.getItem('fid') ? 'Face ID 잠금 끄기' : 'Face ID 잠금 켜기', title: LS.getItem('fid') ? 'Face ID 잠금 끄기' : 'Face ID 잠금 켜기' }, LS.getItem('fid') ? '🔒' : '🔓') : null, el('button', { class: 'ib', onclick: () => refresh(false), 'aria-label': '새로고침', title: '새로고침' }, el('span', { class: syncing ? 'spin' : '' }, '⟳')))),
     stMsg ? el('div', { class: 'stbar' + (stErr ? ' err' : ''), role: 'status' }, stMsg) : null,
     el('nav', {}, [['todo', '결정 필요'], ['draft', '초안·발송'], ['wait', '진행중']].map(([k, n]) =>
-      el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n, cnt[k] ? el('span', { class: 'n' }, String(cnt[k])) : null)))));
+      el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n, cnt[k] ? el('span', { class: 'n' }, String(cnt[k])) : null))
+      .concat([el('button', { class: 'fu' + (tab === 'follow' ? ' on' : ''), onclick: () => { tab = 'follow'; render(); loadFollow(); } }, '답 기다리는 중', FOLLOW.length ? el('span', { class: 'n g' }, String(FOLLOW.length)) : null)]))));
   const main = el('main'); app.append(main);
   if (watchWarn) main.append(el('div', { class: 'empty', style: 'background:#fff3cd;color:#664d03;padding:10px;border-radius:8px;margin-bottom:8px;font-size:13px' }, '⚠ ' + watchWarn));
+  if (tab === 'follow') { renderFollow(main); runLblQ(); return; }
   const list = items.filter(i => group(i) === tab);
   if (!list.length) main.append(el('div', { class: 'empty' }, tab === 'todo' ? '결정할 메일이 없습니다 🎉' : '항목이 없습니다'));
   list.forEach(i => main.append(card(i)));
   runLblQ();
+}
+
+// ── 답 기다리는 중(팔로우업 추적): 내가 마지막으로 보낸 메일에 상대가 N일째 답이 없는 스레드. 결정 필요·앱 아이콘 숫자와 섞지 않는다.
+let FOLLOW = (() => { try { return LS.getItem('tk') ? JSON.parse(LS.getItem('follow') || '[]') : []; } catch (e) { return []; } })(), followDays = 3, fuBusy = false;
+const FPEND = {}; // 무시·해결 처리 중인 스레드(목록 갱신이 되살리지 못하게 거름)
+async function loadFollow() {
+  if (!LS.getItem('tk') || locked) return;
+  try {
+    const j = await api('followList');
+    FOLLOW = (j.items || []).filter(x => !FPEND[x.thread]); followDays = j.days || followDays;
+    try { LS.setItem('follow', JSON.stringify(FOLLOW)); } catch (e) {}
+    if (!locked && !autoView) render();
+  } catch (e) {}
+}
+// 서버 스캔은 Gmail을 읽으므로 앱을 열 때·⟳ 뒤에만 백그라운드로(서버도 쓰로틀). 끝나면 목록만 다시 읽는다
+async function followScanSoon(force) {
+  if (fuBusy || locked || !LS.getItem('tk')) return;
+  if (!force && Date.now() - Number(LS.getItem('fuAt') || 0) < 600000) return;
+  fuBusy = true;
+  try { const j = await api('followScan', force ? { force: true } : {}); try { LS.setItem('fuAt', String(Date.now())); } catch (e) {} if (j && !j.throttled) await loadFollow(); } catch (e) {}
+  fuBusy = false;
+}
+async function followMark(f, status) {
+  if (FPEND[f.thread]) return;
+  FPEND[f.thread] = true; const idx = FOLLOW.findIndex(x => x.thread === f.thread);
+  if (idx >= 0) FOLLOW.splice(idx, 1); render();
+  try { await api('followSet', { thread: f.thread, status }); toast(status === '무시' ? '무시했습니다(다시 뜨지 않아요)' : '해결로 표시했습니다'); }
+  catch (e) { FOLLOW.splice(Math.min(Math.max(idx, 0), FOLLOW.length), 0, f); toast(e.message); }
+  delete FPEND[f.thread]; try { LS.setItem('follow', JSON.stringify(FOLLOW)); } catch (e) {} render();
+}
+function renderFollow(main) {
+  main.append(el('div', { class: 'empty', style: 'font-size:12px;padding:4px 2px;text-align:left' }, '내가 마지막으로 보낸 메일에 ' + followDays + '일 넘게 답이 없는 스레드입니다(최근 30일). 상대가 답하거나 휴지통으로 가면 자동으로 사라지고, 무시하면 다시 뜨지 않습니다.'));
+  if (!FOLLOW.length) return main.append(el('div', { class: 'empty' }, '답을 기다리는 메일이 없습니다'));
+  FOLLOW.forEach(f => main.append(el('div', { class: 'card' },
+    el('div', { class: 'meta' }, el('span', { class: 'badge new' }, '답 없음 ' + f.days + '일째')),
+    el('div', { class: 'from' }, '받는 사람: ' + f.to), el('div', { class: 'subj' }, f.subject || '(제목 없음)'),
+    el('div', { class: 'btns' }, el('button', { onclick: () => followMark(f, '무시') }, '무시'), el('button', { onclick: () => followMark(f, '해결') }, '해결'),
+      el('a', { href: f.link, target: '_blank', rel: 'noopener', style: 'flex:1;min-width:70px;padding:11px 8px;border-radius:10px;border:1px solid var(--pri);background:var(--pri);color:#fff;font-size:15px;text-align:center;text-decoration:none' }, 'Gmail에서 열기')))));
 }
 
 // ── 최근 자동 처리(규칙이 대신 삭제/보관한 메일) 화면 + 되돌리기 ──
@@ -688,6 +730,7 @@ async function reconcileSoon() {
     const j = await api('reconcile');
     try { LS.setItem('rcAt', String(Date.now())); } catch (e) {}
     if (j && j.closed > 0) await refresh(true);
+    followScanSoon(false);
   } catch (e) {}
   rcBusy = false;
 }
