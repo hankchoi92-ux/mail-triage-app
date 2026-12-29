@@ -51,7 +51,7 @@ button:disabled{opacity:.5}
 .ev .g{display:flex;gap:6px}.ev .g>*{flex:1;min-width:0}
 .sw{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}.sw button{border:2px solid transparent;border-radius:99px;padding:5px 10px;font-size:13px;background:var(--card);color:var(--tx)}
 .sw button.on{border-color:var(--tx);font-weight:600}.sw i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:4px;vertical-align:-1px}
-.xw{position:relative}.xw input{padding-right:42px}
+.xw{position:relative}.xw input,.xw textarea{padding-right:42px}
 .xw .x{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:34px;height:34px;border:0;border-radius:50%;background:var(--line);color:var(--tx);font-size:16px;line-height:1;padding:0}
 .seg{display:flex;gap:6px;margin-top:6px}.seg button{flex:1;padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);font-size:14px}
 .seg button.on{border-color:var(--pri);color:var(--pri);font-weight:600}
@@ -302,6 +302,9 @@ function claudeSheet(i) {
       const title = f(e.title, '제목'), date = f(e.date, '', 'date'), st = f(e.start, '', 'time'), en = f(e.end, '', 'time'),
             loc = f('', '장소 직접 입력'), vurl = f('', '화상회의 주소(자동 입력, 수정 가능)'), rem = f(String(e.reminderMin || 60), '알림(분 전)', 'number');
       const all = el('input', { type: 'checkbox' }); all.checked = !!e.allDay;
+      const memo = el('textarea', { placeholder: '메모 (회의 ID·비밀번호 등)', style: 'min-height:84px' });
+      memo.value = String(e.notes || '');
+      const memoBox = el('div', { class: 'xw', style: 'margin-top:6px' }, memo, el('button', { class: 'x', type: 'button', 'aria-label': '지우기', style: 'top:22px', onclick: () => { memo.value = ''; memo.focus(); } }, '✕'));
       const sw = el('div', { class: 'sw' });
       const paint = () => { sw.textContent = ''; COLORS.forEach(([v, n, hex]) => sw.append(el('button', { class: color === v ? 'on' : '', onclick: () => { color = v; paint(); } }, el('i', { style: 'background:' + hex }), n))); };
       paint();
@@ -325,10 +328,10 @@ function claudeSheet(i) {
       const place = el('div', {}, seg, el('div', { style: 'margin-top:6px' }, xf(vurl)), el('div', { style: 'margin-top:6px' }, xf(loc)));
       const box = el('div', { class: 'ev' },
         el('label', { class: 'ck' }, ck, '추가', el('span', { style: 'margin-left:auto' }, el('label', { class: 'ck', style: 'margin:0' }, all, '종일'))),
-        xf(title), el('div', { class: 'g', style: 'margin-top:6px' }, date, st, en), place, sw,
+        xf(title), el('div', { class: 'g', style: 'margin-top:6px' }, date, st, en), place, memoBox, sw,
         el('div', { class: 'g', style: 'margin-top:6px;align-items:center' }, el('span', { class: 'from' }, '알림(분 전)'), rem),
-        e.notes ? el('small', {}, '메모: ' + e.notes) : null, e.reason ? el('small', {}, '근거: ' + e.reason) : null);
-      return { box, get: () => ck.checked ? { title: title.value, date: date.value, start: st.value, end: en.value, allDay: all.checked, location: mode === 'video' ? (vurl.value.trim() || '화상회의') : loc.value, notes: e.notes || '', reminderMin: Number(rem.value) || 0, color } : null };
+        e.reason ? el('small', {}, '근거: ' + e.reason) : null);
+      return { box, get: () => ck.checked ? { title: title.value, date: date.value, start: st.value, end: en.value, allDay: all.checked, location: mode === 'video' ? (vurl.value.trim() || '화상회의') : loc.value, notes: memo.value, reminderMin: Number(rem.value) || 0, color } : null };
     });
     const wrap = el('div', { class: 'm a', style: 'max-width:100%;width:100%' }, '일정 후보를 고르거나 고친 뒤 추가하세요.' + (j.note ? '\n' + j.note : ''), rows.map(r => r.box),
       el('div', { class: 'btns' }, el('button', { class: 'b pri', onclick: async ev => {
