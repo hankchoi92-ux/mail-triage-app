@@ -132,7 +132,7 @@ async function refresh(quiet) {
   refresh.first = false;
   if (show) { clearTimeout(stTimer); syncing = true; stMsg = '새로 가져오는 중…'; stErr = false; render(); }
   let ok = true;
-  try { if (show) { try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; try { const live = new Set(items.map(x => 'cc_' + x.thread)); Object.keys(LS).filter(k => k.startsWith('cc_') && !live.has(k)).forEach(k => LS.removeItem(k)); } catch (e) {} try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
+  try { if (show) { try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = overlayList(lr.items); try { const live = new Set(items.map(x => 'cc_' + x.thread)); Object.keys(LS).filter(k => k.startsWith('cc_') && !live.has(k)).forEach(k => LS.removeItem(k)); } catch (e) {} try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
   catch (e) { ok = false; toast(e.message); stMsg = '오류: ' + e.message; stErr = true; }
   busy = false; syncing = false;
   if (show) { if (ok) { stMsg = '새로고침 완료'; stErr = false; } stTimer = setTimeout(() => { stMsg = ''; stErr = false; if (!locked) render(); }, ok ? 1800 : 5000); } else if (ok) stMsg = '';
@@ -270,9 +270,54 @@ function card(i) {
   return c;
 }
 
-async function act(label, action, data) {
-  try { toast(label + '…'); const j = await api(action, data); if (action === 'decide' && (data.decision === '삭제' || data.decision === '보관')) LS.removeItem('cc_' + data.thread); await refresh(true); return j; }
-  catch (e) { toast(e.message); }
+// ── 낙관적 UI: 삭제·보관·직접처리·답장 요청은 응답 전에 카드를 치우거나 옮기고, 실패하면 되살린다.
+// PEND = 처리 중인 카드(목록 갱신이 되살리지 못하게 거름), RECENT = 방금 끝난 삭제·보관(늦게 도착한 옛 목록이 되살리는 것 방지, 15초)
+const PEND = {}, RECENT = {}, DONE_ST = ['자동삭제', '자동보관', '삭제완료', '보관완료', '발송완료', '종료'];
+function hiddenNow(th) { const p = PEND[th]; if (p && p.remove) return true; const r = RECENT[th]; if (r && Date.now() - r < 15000) return true; delete RECENT[th]; return false; }
+function overlayList(list) { return list.filter(x => !hiddenNow(x.thread)).map(x => PEND[x.thread] && PEND[x.thread].patch ? Object.assign({}, x, PEND[x.thread].patch) : x); }
+function saveCache() { try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} }
+// 서버가 돌려준 item으로 목록을 고친다. 끝난 상태면 치우고, 아니면(오류·진행중 등) 합쳐 넣는다. 반영하지 못하면 false(호출자가 목록을 다시 읽음)
+function applyServerItem(th, j, snap, idx) {
+  if (!j || !j.item) return false;
+  const cur = items.findIndex(x => x.thread === th);
+  if (DONE_ST.indexOf(j.item.status) !== -1) { if (cur >= 0) items.splice(cur, 1); return true; }
+  const old = cur >= 0 ? items[cur] : snap;
+  if (!old) return false;
+  const m = Object.assign({}, old, j.item);
+  if (m.status === '초안요청중' && !m.since) m.since = Date.now();
+  if (cur >= 0) items[cur] = m; else items.splice(Math.min(idx >= 0 ? idx : 0, items.length), 0, m);
+  return true;
+}
+async function act(label, action, data, opt) {
+  const th = data && data.thread, o = opt || {};
+  toast(label + '…');
+  if (o.optimistic && th) {
+    if (PEND[th]) return; // 이미 처리 중(중복 탭 방지)
+    const idx = items.findIndex(x => x.thread === th), snap = idx >= 0 ? items[idx] : null;
+    PEND[th] = o.optimistic === 'remove' ? { remove: true } : { patch: o.optimistic };
+    if (snap) { if (o.optimistic === 'remove') items.splice(idx, 1); else items[idx] = Object.assign({}, snap, o.optimistic); render(); }
+    try {
+      const j = await api(action, data);
+      delete PEND[th];
+      if (o.optimistic === 'remove') RECENT[th] = Date.now();
+      if (action === 'decide' && (data.decision === '삭제' || data.decision === '보관')) LS.removeItem('cc_' + th);
+      if (!applyServerItem(th, j, snap, idx)) { delete RECENT[th]; await refresh(true); } else { saveCache(); render(); }
+      return j;
+    } catch (e) {
+      delete PEND[th]; delete RECENT[th];
+      if (snap) { const c2 = items.findIndex(x => x.thread === th); if (c2 >= 0) items[c2] = snap; else items.splice(Math.min(idx, items.length), 0, snap); render(); }
+      toast(e.message);
+      refresh(true); // 이미 정리된 메일 등 서버 상태와 맞춘다
+    }
+    return;
+  }
+  try {
+    const j = await api(action, data);
+    if (action === 'decide' && (data.decision === '삭제' || data.decision === '보관')) LS.removeItem('cc_' + data.thread);
+    const idx = items.findIndex(x => x.thread === th);
+    if (applyServerItem(th, j, null, idx)) { saveCache(); render(); } else await refresh(true);
+    return j;
+  } catch (e) { toast(e.message); }
 }
 function paintElapsed(n) {
   const since = Number(n.getAttribute('data-since')) || 0, st = n.getAttribute('data-st');
@@ -291,26 +336,42 @@ function cancelReply(i) {
 }
 function decide(i, d) {
   if (d === '삭제' && !confirm('휴지통으로 보냅니다(30일 내 복구 가능). 계속할까요?')) return;
-  act(d, 'decide', { thread: i.thread, decision: d });
+  act(d, 'decide', { thread: i.thread, decision: d }, { optimistic: 'remove' });
 }
 
+// 폴더(라벨) 목록: 앱 안에 10분 캐시. 보관 창은 기다리지 않고 바로 열고, 목록은 뒤에서 읽는다
+let LABELS = null, LABELS_T = 0, LABELS_P = null;
+function loadLabels() {
+  if (LABELS && Date.now() - LABELS_T < 600000) return Promise.resolve(LABELS);
+  if (!LABELS_P) LABELS_P = api('labels').then(r => { LABELS = r.labels; LABELS_T = Date.now(); return LABELS; }).finally(() => { LABELS_P = null; });
+  return LABELS_P;
+}
 async function archiveSheet(i, after) {
-  let labels = [];
-  try { labels = (await api('labels')).labels; } catch (e) { return toast(e.message); }
-  const go = async name => { closeSheet(); await act('보관', 'decide', { thread: i.thread, decision: '보관', label: name }); };
+  loadLabels().catch(() => {}); // 미리 읽어 둔다(실패해도 추천 폴더로 보관 가능, 직접 선택 때 다시 시도)
+  const go = async name => { dead = true; if (name) LABELS_T = 0; closeSheet(); await act('보관', 'decide', { thread: i.thread, decision: '보관', label: name }, { optimistic: 'remove' }); };
   const head = el('div', { class: 'from' }, (i.senderName || i.from) + ' · ' + i.subject);
-  let rec = '', why = '';
-  try { const r = await api('labelRec', { thread: i.thread }); if (r.label && labels.indexOf(r.label) !== -1) { rec = r.label; why = r.why; } } catch (e) {}
-  const main = () => openSheet(el('h2', {}, after ? '받은 메일을 어느 폴더에 보관할까요?' : '어느 폴더로 보관할까요?'), after ? el('div', { class: 'from' }, '보낸 답장도 같은 스레드라 같은 폴더에 함께 보관됩니다') : null, head,
+  let rec = i.labelRec || LBLREC[i.thread] || '', why = rec ? '이 보낸 사람·도메인에 마지막으로 쓴 폴더' : '', dead = false, view = 'main', recPending = false;
+  if (rec && LABELS && LABELS.indexOf(rec) === -1) { rec = ''; why = ''; } // 지워진 폴더는 추천하지 않는다
+  const tok = String(Date.now()) + Math.random();
+  const live = () => !dead && view === 'main' && $('#sheet').style.display === 'block' && $('#sheet').dataset.arch === tok;
+  if (!rec && !i.labelRec && LBLREC[i.thread] === undefined) { // 추천을 아직 모르면 창은 먼저 열고 뒤에서 가져와 갱신
+    recPending = true;
+    api('labelRec', { thread: i.thread }).then(r => { if (r.label) { rec = r.label; why = r.why; if (LABELS && LABELS.indexOf(rec) === -1) rec = ''; } }).catch(() => {}).finally(() => { recPending = false; if (live()) main(); });
+  }
+  const main = () => { view = 'main'; openSheet(el('h2', {}, after ? '받은 메일을 어느 폴더에 보관할까요?' : '어느 폴더로 보관할까요?'), after ? el('div', { class: 'from' }, '보낸 답장도 같은 스레드라 같은 폴더에 함께 보관됩니다') : null, head,
     el('div', { class: 'btns', style: 'flex-direction:column' },
       rec ? el('button', { class: 'b pri', style: 'text-align:left;padding:14px', onclick: () => go(rec) }, '① 추천: ' + rec, el('div', { style: 'font-size:12px;font-weight:400;opacity:.85' }, why))
-          : el('button', { class: 'b', disabled: 'disabled', style: 'text-align:left;padding:14px' }, '① 추천 없음', el('div', { class: 'from' }, '지난 기록과 키워드로 판단할 근거가 없어요. 직접 골라 주세요(다음부터 기억합니다)')),
+          : el('button', { class: 'b', disabled: 'disabled', style: 'text-align:left;padding:14px' }, recPending ? '① 추천 확인 중…' : '① 추천 없음', el('div', { class: 'from' }, recPending ? '지난 기록에서 찾고 있어요. 기다리지 않고 직접 골라도 됩니다' : '지난 기록과 키워드로 판단할 근거가 없어요. 직접 골라 주세요(다음부터 기억합니다)')),
       el('button', { class: 'b', style: 'text-align:left;padding:14px', onclick: pick }, '② 직접 선택', el('div', { class: 'from' }, '폴더 목록에서 고르거나 새로 만들기'))),
     el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, after ? '받은편지함에 그대로 두기' : '취소')));
-  const pick = () => {
+    $('#sheet').dataset.arch = tok; };
+  const pick = async () => {
+    if (!LABELS) { toast('폴더 목록을 불러오는 중…'); try { await loadLabels(); } catch (e) { return toast(e.message); } }
+    if (dead || $('#sheet').dataset.arch !== tok) return; // 그 사이 창을 닫았으면 열지 않는다
+    view = 'pick';
     const nw = el('input', { placeholder: '새 폴더 이름 (예: 학교/특강)' });
     openSheet(el('h2', {}, '폴더 선택'), head,
-      labels.map(n => el('button', { class: 'cand', onclick: () => go(n) }, el('b', {}, n))),
+      LABELS.map(n => el('button', { class: 'cand', onclick: () => go(n) }, el('b', {}, n))),
       el('button', { class: 'cand', onclick: () => go('') }, el('b', {}, '폴더 없이 보관'), el('div', { class: 'from' }, '받은편지함에서만 치우고 전체보관함에 남김')),
       el('label', {}, '새 폴더 만들기'), nw,
       el('div', { class: 'btns' }, el('button', { class: 'b', onclick: main }, '뒤로'),
@@ -320,7 +381,7 @@ async function archiveSheet(i, after) {
 }
 
 function openSheet(...kids) {
-  const s = $('#sheet'); s.textContent = ''; s.append(...kids.flat(Infinity).filter(k => k != null && k !== false));
+  const s = $('#sheet'); s.textContent = ''; s.dataset.arch = ''; s.append(...kids.flat(Infinity).filter(k => k != null && k !== false));
   s.style.display = 'block'; $('#bg').style.display = 'block'; $('#bg').onclick = closeSheet;
 }
 function closeSheet() { $('#sheet').style.display = 'none'; $('#bg').style.display = 'none'; }
@@ -331,7 +392,7 @@ function replySheet(i) {
   openSheet(el('h2', {}, '답장 지시'), el('div', { class: 'from' }, (i.senderName || i.from) + ' · ' + i.subject),
     el('label', {}, '답장지시'), instr, el('label', {}, '어투'), tone,
     el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '취소'),
-      el('button', { class: 'b pri', onclick: async () => { closeSheet(); await act('초안 요청', 'reply', { thread: i.thread, instr: instr.value, tone: tone.value }); } }, '초안 만들기')));
+      el('button', { class: 'b pri', onclick: async () => { closeSheet(); await act('초안 요청', 'reply', { thread: i.thread, instr: instr.value, tone: tone.value }, { optimistic: { decision: '답장', status: '초안요청중', memo: '', instr: instr.value, tone: tone.value, since: Date.now() } }); } }, '초안 만들기')));
 }
 
 async function draftSheet(i) {
@@ -350,7 +411,7 @@ async function draftSheet(i) {
     el('label', {}, '본문 (수정 가능)'), body,
     el('div', { class: 'btns' },
       el('button', { class: 'b', onclick: () => { rwBox.style.display = rwBox.style.display === 'none' ? 'block' : 'none'; if (rwBox.style.display === 'block') rw.focus(); } }, '재작성'),
-      el('button', { class: 'b', onclick: () => { closeSheet(); act('직접 처리로 표시', 'direct', { thread: i.thread }).then(j => { if (j && j.item && j.item.status === '종료') archiveSheet(i, true); }); } }, '직접 처리')),
+      el('button', { class: 'b', onclick: () => { closeSheet(); act('직접 처리로 표시', 'direct', { thread: i.thread }, { optimistic: 'remove' }).then(j => { if (j && j.item && j.item.status === '종료') archiveSheet(i, true); }); } }, '직접 처리')),
     rwBox,
     el('div', { class: 'btns' }, el('button', { class: 'b pri', onclick: async ev => {
       const btn = ev.currentTarget;
@@ -368,8 +429,9 @@ async function draftSheet(i) {
 // ───── Claude 상담(요약·캘린더·대화·관계 추천) ─────
 async function askAI(thread, kind, text, history, onTick) {
   const r = await api('aiAsk', { thread, kind, text: text || '', history: history || [] });
+  if (r.cached && typeof r.result === 'string' && r.result) return r.result; // 7일 안에 이미 만든 결과: 서버가 같이 돌려주므로 기다리지 않는다
   for (let n = 0; n < 60; n++) {            // 최대 약 3분
-    await new Promise(res => setTimeout(res, 3000));
+    if (!(n === 0 && r.cached)) await new Promise(res => setTimeout(res, 3000)); // 이미 요청 중인 건 바로 한 번 확인
     if (onTick) onTick(n);
     let j; try { j = await api('aiGet', { id: r.id }); } catch (e) { continue; }
     if (j.status === '완료') return j.result;
