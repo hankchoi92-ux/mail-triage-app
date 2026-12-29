@@ -85,6 +85,7 @@ textarea{min-height:110px;resize:vertical}
 const $ = s => document.querySelector(s);
 const LS = window.localStorage;
 let items = [], tab = 'todo', busy = false, timer = null; let watchWarn = '';
+let locked = !!window.localStorage.getItem('fid'), hiddenAt = 0;
 const LBLREC = {}; let LBLQ = [];
 async function runLblQ() { const q = LBLQ; LBLQ = []; for (const f of q) await f(); }
 
@@ -118,7 +119,7 @@ function group(it) {
 
 async function refresh(quiet) {
   if (refresh.first === undefined) refresh.first = true;
-  if (busy) return; busy = true;
+  if (busy || locked) return; busy = true;
   try { if (!quiet || refresh.first) { refresh.first = false; try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
   catch (e) { toast(e.message); }
   busy = false; render();
@@ -127,10 +128,11 @@ async function refresh(quiet) {
 function render() {
   const app = $('#app'); app.textContent = '';
   if (!LS.getItem('tk')) return renderLogin(app);
+  if (locked && LS.getItem('fid')) return renderLock(app);
   const cnt = { todo: 0, draft: 0, wait: 0 };
   items.forEach(i => cnt[group(i)]++);
   app.append(el('header', {},
-    el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('button', { onclick: () => refresh(false) }, '새로고침')),
+    el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('div', {}, window.PublicKeyCredential ? el('button', { onclick: toggleFaceId, style: 'margin-right:6px' }, LS.getItem('fid') ? '🔒 Face ID 끄기' : '🔓 Face ID 켜기') : null, el('button', { onclick: () => refresh(false) }, '새로고침'))),
     el('nav', {}, [['todo', '결정 필요'], ['draft', '초안·발송'], ['wait', '진행중']].map(([k, n]) =>
       el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n, cnt[k] ? el('span', { class: 'n' }, String(cnt[k])) : null)))));
   const main = el('main'); app.append(main);
@@ -424,11 +426,48 @@ async function relationSheet(i) {
       } }, '저장')));
 }
 
+
+// ── Face ID 잠금(WebAuthn). 토큰 암호화가 아니라 앱 화면 잠금이다 ──
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64 = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function toggleFaceId() {
+  if (LS.getItem('fid')) { LS.removeItem('fid'); locked = false; toast('Face ID 잠금을 껐습니다'); return render(); }
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      rp: { name: '메일 정리' }, challenge: crypto.getRandomValues(new Uint8Array(32)),
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'mail-triage', displayName: '메일 정리' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+      timeout: 60000 } });
+    LS.setItem('fid', b64(cred.rawId)); toast('Face ID 잠금을 켰습니다'); render();
+  } catch (e) { toast('Face ID 등록 실패: ' + (e.name || e.message)); }
+}
+async function unlock() {
+  try {
+    await navigator.credentials.get({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)), userVerification: 'required', timeout: 60000,
+      allowCredentials: [{ type: 'public-key', id: unb64(LS.getItem('fid')), transports: ['internal'] }] } });
+    locked = false; render(); refresh(true); startTimer();
+  } catch (e) { toast('잠금 해제 실패: ' + (e.name || e.message)); }
+}
+function renderLock(app) {
+  app.append(el('div', { class: 'login' }, el('h1', {}, '메일 정리'),
+    el('p', {}, 'Face ID로 잠겨 있습니다.'),
+    el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: unlock }, 'Face ID로 열기')),
+    el('p', { style: 'margin-top:28px' }, el('button', { class: 'lnk', onclick: () => {
+      if (confirm('이 기기의 로그인 정보와 Face ID 설정을 지웁니다. 다시 로그인해야 합니다. 계속할까요?')) { LS.removeItem('fid'); LS.removeItem('tk'); locked = false; render(); }
+    } }, 'Face ID가 안 될 때: 로그아웃'))));
+}
+
 function startTimer() { clearInterval(timer); timer = setInterval(() => { if (!document.hidden && LS.getItem('tk')) refresh(true); }, 30000); }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && LS.getItem('tk')) { refresh.first = true; refresh(true); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (LS.getItem('fid') && hiddenAt && Date.now() - hiddenAt > 30000) { locked = true; render(); return; }
+  if (LS.getItem('tk') && !locked) { refresh.first = true; refresh(true); }
+});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
-if (LS.getItem('tk')) { refresh(true); startTimer(); }
+if (LS.getItem('tk') && !locked) { refresh(true); startTimer(); }
 </script>
 </body>
 </html>
