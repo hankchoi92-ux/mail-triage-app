@@ -67,7 +67,7 @@ input:disabled{opacity:.45;background:var(--line);cursor:not-allowed}
 .sheet{position:fixed;left:0;right:0;bottom:0;max-height:92vh;overflow:auto;background:var(--card);border-radius:18px 18px 0 0;padding:16px 14px calc(16px + env(safe-area-inset-bottom));z-index:11;display:none;max-width:720px;margin:0 auto}
 .sheet h2{font-size:17px;margin:0 0 8px}
 label{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px}
-textarea,input{width:100%;font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
+textarea,input,select{width:100%;font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
 textarea{min-height:110px;resize:vertical}
 .login{max-width:420px;margin:12vh auto;padding:0 18px}
 .login p{color:var(--sub);font-size:14px}
@@ -377,31 +377,49 @@ function claudeSheet(i) {
     el('div', { class: 'state', style: 'color:var(--sub)' }, 'Claude는 이 메일 내용만 보고 답하며, 발송·삭제·일정 등록은 직접 버튼을 눌러야 실행됩니다.'));
 }
 
+const TONES = ['정중한 존댓말', '격식체 존댓말', '친근한 존댓말', '간결한 존댓말', '친근한 반말'];
 async function relationSheet(i) {
   let c; try { c = (await api('contact', { email: i.from })).contact; } catch (e) { return toast(e.message); }
-  const f = (lab, v) => { const inp = el('input', { value: v || '' }); return [el('label', {}, lab), inp, inp]; };
-  const nm = f('이름', c.name || i.senderName || ''), rel = f('관계', c.relation), hon = f('호칭', c.honorific), self = f('자칭', c.selfRef), tone = f('기본 어투', c.tone);
-  const fill = x => { rel[2].value = x.relation || ''; hon[2].value = x.honorific || ''; self[2].value = x.selfRef || ''; tone[2].value = x.tone || ''; };
-  const candBox = el('div');
+  const mk = (lab, v, ph) => { const inp = el('input', { value: v || '', placeholder: ph || '' }); const chips = el('div', { class: 'chips', style: 'margin-top:6px' }); return { lab, inp, chips }; };
+  const nm = mk('이름', c.name || i.senderName || ''), rel = mk('관계', c.relation, '직접 입력도 가능'), hon = mk('호칭 (내가 상대를 부르는 말)', c.honorific, '예: 선생님'), self = mk('자칭 (내가 나를 가리키는 말)', c.selfRef, '예: 학생');
+  // 기본 어투: 아코디언(선택 목록) + 직접 입력
+  const sel = el('select', {}, el('option', { value: '' }, '선택 안 함'), TONES.map(t => el('option', { value: t }, t)), el('option', { value: '__custom' }, '✎ 직접 입력'));
+  const tcustom = el('input', { placeholder: '어투를 직접 입력', style: 'margin-top:6px;display:none' });
+  const setTone = v => {
+    v = v || '';
+    if (!v) { sel.value = ''; tcustom.style.display = 'none'; tcustom.value = ''; }
+    else if (TONES.indexOf(v) !== -1) { sel.value = v; tcustom.style.display = 'none'; tcustom.value = ''; }
+    else { sel.value = '__custom'; tcustom.style.display = 'block'; tcustom.value = v; }
+  };
+  sel.addEventListener('change', () => { if (sel.value === '__custom') { tcustom.style.display = 'block'; tcustom.focus(); } else { tcustom.style.display = 'none'; tcustom.value = ''; } });
+  setTone(c.tone);
+  const toneVal = () => sel.value === '__custom' ? tcustom.value.trim() : sel.value;
+  const toneChips = el('div', { class: 'chips', style: 'margin-top:6px' });
+  const addChips = (box, vals, apply) => { box.textContent = ''; [...new Set(vals.filter(Boolean))].forEach(v => box.append(el('button', { class: 'chip', type: 'button', onclick: () => apply(v) }, v))); };
+  const reasons = el('div', { class: 'from', style: 'margin-top:8px' });
   const btn = el('button', { class: 'b', onclick: async () => {
     btn.disabled = true; btn.textContent = '⏳ 추천 찾는 중…';
     try {
-      const j = parseJson(await askAI(i.thread, 'relation', ''));
-      candBox.textContent = '';
-      (j.candidates || []).forEach(x => candBox.append(el('button', { class: 'cand', onclick: () => { fill(x); toast('아래 칸에 채웠어요. 고쳐도 됩니다'); } },
-        el('b', {}, x.relation || '(관계)'), ' · 호칭 ' + (x.honorific || '-') + ' · 자칭 ' + (x.selfRef || '-') + ' · ' + (x.tone || '-'), el('div', { class: 'from' }, x.reason || ''))));
-      if (!candBox.children.length) candBox.textContent = '추천 후보가 없어요. 직접 입력하세요.';
+      const j = parseJson(await askAI(i.thread, 'relation', '')); const cs = j.candidates || [];
+      addChips(rel.chips, cs.map(x => x.relation), v => { rel.inp.value = v; });
+      addChips(hon.chips, cs.map(x => x.honorific), v => { hon.inp.value = v; });
+      addChips(self.chips, cs.map(x => x.selfRef), v => { self.inp.value = v; });
+      addChips(toneChips, cs.map(x => x.tone), setTone);
+      reasons.textContent = cs.length ? '근거: ' + cs.map(x => x.reason).filter(Boolean)[0] : '';
+      if (!cs.length) toast('추천 후보가 없어요. 직접 입력하세요');
     } catch (e) { toast(e.message); }
     btn.disabled = false; btn.textContent = '🤖 추천 다시 받기';
   } }, '🤖 Claude 추천 받기');
+  const field = f => [el('label', {}, f.lab), f.inp, f.chips];
   openSheet(el('h2', {}, '관계 등록'), el('div', { class: 'from' }, c.email),
-    el('div', { class: 'btns' }, btn), candBox,
-    nm.slice(0, 2), rel.slice(0, 2), hon.slice(0, 2), self.slice(0, 2), tone.slice(0, 2),
-    el('div', { class: 'state', style: 'color:var(--sub)' }, '추천 후보를 누르면 칸이 채워집니다. 추천에 없는 관계는 직접 입력하세요.'),
+    el('div', { class: 'btns' }, btn), reasons,
+    field(nm), field(rel), field(hon), field(self),
+    el('label', {}, '기본 어투'), sel, tcustom, toneChips,
+    el('div', { class: 'state', style: 'color:var(--sub)' }, '추천 버튼을 누르면 칸마다 후보가 뜹니다. 눌러서 조합하거나 직접 입력하세요.'),
     el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '취소'),
       el('button', { class: 'b pri', onclick: async () => {
         closeSheet();
-        await act('저장', 'saveContact', { email: c.email, name: nm[2].value, relation: rel[2].value, honorific: hon[2].value, selfRef: self[2].value, tone: tone[2].value });
+        await act('저장', 'saveContact', { email: c.email, name: nm.inp.value, relation: rel.inp.value, honorific: hon.inp.value, selfRef: self.inp.value, tone: toneVal() });
       } }, '저장')));
 }
 
