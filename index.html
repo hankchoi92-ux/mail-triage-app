@@ -220,7 +220,7 @@ function card(i) {
   if (i.memo) c.append(el('div', { class: 'state' }, i.memo));
   const g = group(i);
   if (g === 'todo' && i.status === '연락처확인') {
-    c.append(el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: () => contactSheet(i) }, '관계·호칭 확인')));
+    c.append(el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: () => relationSheet(i) }, '관계·호칭 확인')));
   } else if (g === 'todo') {
     c.append(el('div', { class: 'btns' },
       el('button', { class: 'del', onclick: () => decide(i, '삭제') }, '삭제'),
@@ -283,21 +283,6 @@ function replySheet(i) {
     el('label', {}, '답장지시'), instr, el('label', {}, '어투'), tone,
     el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '취소'),
       el('button', { class: 'b pri', onclick: async () => { closeSheet(); await act('초안 요청', 'reply', { thread: i.thread, instr: instr.value, tone: tone.value }); } }, '초안 만들기')));
-}
-
-async function contactSheet(i) {
-  let c;
-  try { c = (await api('contact', { email: i.from })).contact; } catch (e) { return toast(e.message); }
-  const f = (lab, v, sug) => { const inp = el('input', { value: v || sug || '' }); return [el('label', {}, lab + (sug && !v ? ' (추천값)' : '')), inp, inp]; };
-  const rel = f('관계', c.relation, c.sRelation), hon = f('호칭', c.honorific, c.sHonorific),
-        self = f('자칭', c.selfRef, c.sSelf), tone = f('기본 어투', c.tone, c.sTone);
-  openSheet(el('h2', {}, '연락처 확인'), el('div', { class: 'from' }, c.email),
-    rel.slice(0, 2), hon.slice(0, 2), self.slice(0, 2), tone.slice(0, 2),
-    el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '취소'),
-      el('button', { class: 'b pri', onclick: async () => {
-        closeSheet();
-        await act('저장', 'saveContact', { email: c.email, relation: rel[2].value, honorific: hon[2].value, selfRef: self[2].value, tone: tone[2].value });
-      } }, '저장')));
 }
 
 async function draftSheet(i) {
