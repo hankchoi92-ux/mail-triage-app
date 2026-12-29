@@ -53,6 +53,9 @@ button:disabled{opacity:.5}
 .sw button.on{border-color:var(--tx);font-weight:600}.sw i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:4px;vertical-align:-1px}
 .xw{position:relative}.xw input{padding-right:42px}
 .xw .x{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:34px;height:34px;border:0;border-radius:50%;background:var(--line);color:var(--tx);font-size:16px;line-height:1;padding:0}
+.seg{display:flex;gap:6px;margin-top:6px}.seg button{flex:1;padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);font-size:14px}
+.seg button.on{border-color:var(--pri);color:var(--pri);font-weight:600}
+input:disabled{opacity:.45;background:var(--line);cursor:not-allowed}
 .ev small{color:var(--sub);display:block;margin-top:4px}
 .ev label.ck{display:flex;gap:8px;align-items:center;margin:0 0 6px;font-size:14px;color:var(--tx)}
 .ev label.ck input{width:auto}
@@ -297,18 +300,31 @@ function claudeSheet(i) {
       const f = (v, ph, type) => el('input', { type: type || 'text', placeholder: ph, value: v || '' });
       const ck = el('input', { type: 'checkbox' }); ck.checked = true;
       const title = f(e.title, '제목'), date = f(e.date, '', 'date'), st = f(e.start, '', 'time'), en = f(e.end, '', 'time'),
-            loc = f(e.location, '장소'), rem = f(String(e.reminderMin || 60), '알림(분 전)', 'number');
+            loc = f('', '장소 직접 입력'), vurl = f('', '화상회의 주소(자동 입력, 수정 가능)'), rem = f(String(e.reminderMin || 60), '알림(분 전)', 'number');
       const all = el('input', { type: 'checkbox' }); all.checked = !!e.allDay;
       const sw = el('div', { class: 'sw' });
       const paint = () => { sw.textContent = ''; COLORS.forEach(([v, n, hex]) => sw.append(el('button', { class: color === v ? 'on' : '', onclick: () => { color = v; paint(); } }, el('i', { style: 'background:' + hex }), n))); };
       paint();
       const xf = inp => { const b = el('button', { class: 'x', type: 'button', 'aria-label': '지우기', onclick: () => { inp.value = ''; inp.focus(); } }, '✕'); return el('div', { class: 'xw' }, inp, b); };
+      const URLRE = /https?:\/\/[^\s<>"')]*(zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com)[^\s<>"')]*/i;
+      const found = (String(e.notes || '') + ' ' + String(e.location || '')).match(URLRE);
+      const looksVideo = !!found || /줌|zoom|화상|비대면|온라인|meet|teams|웹엑스/i.test(String(e.location || ''));
+      let mode = looksVideo ? 'video' : 'etc';
+      vurl.value = found ? found[0] : ''; loc.value = looksVideo ? '' : (e.location || '');
+      const seg = el('div', { class: 'seg' });
+      const applyMode = () => {
+        seg.textContent = '';
+        [['video', '📹 화상회의'], ['etc', '📍 기타(직접입력)']].forEach(([v, n]) => seg.append(el('button', { type: 'button', class: mode === v ? 'on' : '', onclick: () => { mode = v; applyMode(); } }, n)));
+        vurl.disabled = mode !== 'video'; loc.disabled = mode !== 'etc';
+      };
+      applyMode();
+      const place = el('div', {}, seg, el('div', { style: 'margin-top:6px' }, xf(vurl)), el('div', { style: 'margin-top:6px' }, xf(loc)));
       const box = el('div', { class: 'ev' },
         el('label', { class: 'ck' }, ck, '추가', el('span', { style: 'margin-left:auto' }, el('label', { class: 'ck', style: 'margin:0' }, all, '종일'))),
-        xf(title), el('div', { class: 'g', style: 'margin-top:6px' }, date, st, en), xf(loc), sw,
+        xf(title), el('div', { class: 'g', style: 'margin-top:6px' }, date, st, en), place, sw,
         el('div', { class: 'g', style: 'margin-top:6px;align-items:center' }, el('span', { class: 'from' }, '알림(분 전)'), rem),
         e.notes ? el('small', {}, '메모: ' + e.notes) : null, e.reason ? el('small', {}, '근거: ' + e.reason) : null);
-      return { box, get: () => ck.checked ? { title: title.value, date: date.value, start: st.value, end: en.value, allDay: all.checked, location: loc.value, notes: e.notes || '', reminderMin: Number(rem.value) || 0, color } : null };
+      return { box, get: () => ck.checked ? { title: title.value, date: date.value, start: st.value, end: en.value, allDay: all.checked, location: mode === 'video' ? (vurl.value.trim() || '화상회의') : loc.value, notes: e.notes || '', reminderMin: Number(rem.value) || 0, color } : null };
     });
     const wrap = el('div', { class: 'm a', style: 'max-width:100%;width:100%' }, '일정 후보를 고르거나 고친 뒤 추가하세요.' + (j.note ? '\n' + j.note : ''), rows.map(r => r.box),
       el('div', { class: 'btns' }, el('button', { class: 'b pri', onclick: async ev => {
