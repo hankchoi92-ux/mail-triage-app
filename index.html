@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="메일정리">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#2563eb">
+<meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Gmail 정리</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--tx:#111827;--sub:#6b7280;--line:#e5e7eb;--pri:#2563eb;--del:#dc2626;--ok:#16a34a;--warn:#d97706}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#1b1e25;--tx:#f3f4f6;--sub:#9ca3af;--line:#2b303a}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+header{position:sticky;top:0;z-index:5;background:var(--pri);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 14px 0}
+header .row{display:flex;align-items:center;justify-content:space-between;padding-bottom:8px}
+header h1{font-size:18px;margin:0}
+header button{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:8px;padding:6px 10px;font-size:14px}
+nav{display:flex;gap:4px}
+nav button{flex:1;background:none;border:0;color:rgba(255,255,255,.75);padding:9px 4px;font-size:15px;border-bottom:3px solid transparent}
+nav button.on{color:#fff;border-color:#fff;font-weight:600}
+main{padding:10px;max-width:720px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+.from{font-size:13px;color:var(--sub);word-break:break-all}
+.subj{font-weight:600;margin:2px 0 4px;word-break:break-word}
+.snip{font-size:14px;color:var(--sub);word-break:break-word;max-height:4.4em;overflow:hidden}
+.meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:4px;font-size:12px;color:var(--sub)}
+.badge{border-radius:99px;padding:1px 8px;font-size:12px;border:1px solid var(--line)}
+.badge.삭제{color:var(--del)}.badge.답장{color:var(--pri)}.badge.보관{color:var(--ok)}
+.btns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.btns button,.sheet button.b{flex:1;min-width:70px;padding:11px 8px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);font-size:15px}
+button.pri{background:var(--pri)!important;color:#fff!important;border-color:var(--pri)!important}
+button.del{color:var(--del)!important}
+button:disabled{opacity:.5}
+.state{font-size:13px;margin-top:8px;color:var(--warn)}
+.sum{white-space:pre-wrap;font-size:14px;background:var(--bg);border-radius:10px;padding:8px;margin-top:8px}
+.empty{text-align:center;color:var(--sub);padding:40px 10px}
+.sheetbg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10;display:none}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:92vh;overflow:auto;background:var(--card);border-radius:18px 18px 0 0;padding:16px 14px calc(16px + env(safe-area-inset-bottom));z-index:11;display:none;max-width:720px;margin:0 auto}
+.sheet h2{font-size:17px;margin:0 0 8px}
+label{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px}
+textarea,input{width:100%;font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
+textarea{min-height:110px;resize:vertical}
+.login{max-width:420px;margin:12vh auto;padding:0 18px}
+.login p{color:var(--sub);font-size:14px}
+#toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#111;color:#fff;padding:9px 14px;border-radius:99px;font-size:14px;display:none;z-index:20;max-width:90vw}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="sheetbg" id="bg"></div>
+<div class="sheet" id="sheet"></div>
+<div id="toast"></div>
+<script src="config.js"></script>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const LS = window.localStorage;
+let items = [], tab = 'todo', busy = false, timer = null;
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in (attrs || {})) {
+    if (k === 'class') e.className = attrs[k];
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]);
+    else e.setAttribute(k, attrs[k]);
+  }
+  kids.flat().forEach(c => { if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c))); });
+  return e;
+}
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 2600); }
+
+async function api(action, data) {
+  if (!window.API_URL) throw new Error('앱 설정(config.js)에 API 주소가 없습니다');
+  const r = await fetch(window.API_URL, { method: 'POST', body: JSON.stringify(Object.assign({ token: LS.getItem('tk'), action }, data || {})) });
+  const j = await r.json();
+  if (!j.ok) { if (j.error === '인증 실패') { LS.removeItem('tk'); render(); } throw new Error(j.error || '오류'); }
+  return j;
+}
+
+function group(it) {
+  const s = it.status;
+  if (s === '초안완료') return 'draft';
+  if (s === '연락처확인') return 'todo';
+  if (!it.decision && !s) return 'todo';
+  return 'wait'; // 초안요청중, 대기, 오류 등
+}
+
+async function refresh(quiet) {
+  if (busy) return; busy = true;
+  try { items = (await api('list')).items; if (!quiet) toast('새로고침 완료'); }
+  catch (e) { toast(e.message); }
+  busy = false; render();
+}
+
+function render() {
+  const app = $('#app'); app.textContent = '';
+  if (!LS.getItem('tk')) return renderLogin(app);
+  const cnt = { todo: 0, draft: 0, wait: 0 };
+  items.forEach(i => cnt[group(i)]++);
+  app.append(el('header', {},
+    el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('button', { onclick: () => refresh(false) }, '새로고침')),
+    el('nav', {}, [['todo', '결정 필요'], ['draft', '초안·발송'], ['wait', '진행중']].map(([k, n]) =>
+      el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n + (cnt[k] ? ' ' + cnt[k] : ''))))));
+  const main = el('main'); app.append(main);
+  const list = items.filter(i => group(i) === tab);
+  if (!list.length) main.append(el('div', { class: 'empty' }, tab === 'todo' ? '결정할 메일이 없습니다 🎉' : '항목이 없습니다'));
+  list.forEach(i => main.append(card(i)));
+}
+
+function renderLogin(app) {
+  const inp = el('input', { type: 'password', placeholder: '앱 비밀번호(APP_TOKEN)', autocomplete: 'current-password' });
+  app.append(el('div', { class: 'login' }, el('h1', {}, 'Gmail 정리'),
+    el('p', {}, '스크립트 속성 APP_TOKEN에 넣은 값을 입력하세요. 이 기기에만 저장됩니다.'), inp,
+    el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: async () => {
+      LS.setItem('tk', inp.value.trim());
+      try { await api('ping'); await refresh(true); startTimer(); } catch (e) { toast(e.message); LS.removeItem('tk'); }
+    } }, '로그인'))));
+}
+
+function card(i) {
+  const c = el('div', { class: 'card' },
+    el('div', { class: 'meta' }, i.date, i.rec ? el('span', { class: 'badge ' + i.rec }, '추천 ' + i.rec) : null, i.status ? el('span', { class: 'badge' }, i.status) : null),
+    el('div', { class: 'from' }, i.from), el('div', { class: 'subj' }, i.subject), el('div', { class: 'snip' }, i.snippet));
+  if (i.summary) c.append(el('div', { class: 'sum' }, i.summary));
+  if (i.memo) c.append(el('div', { class: 'state' }, i.memo));
+  const g = group(i);
+  if (g === 'todo' && i.status === '연락처확인') {
+    c.append(el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: () => contactSheet(i) }, '관계·호칭 확인')));
+  } else if (g === 'todo') {
+    c.append(el('div', { class: 'btns' },
+      el('button', { class: 'del', onclick: () => decide(i, '삭제') }, '삭제'),
+      el('button', { onclick: () => decide(i, '보관') }, '보관'),
+      el('button', { class: 'pri', onclick: () => replySheet(i) }, '답장'),
+      el('button', { onclick: () => summarize(i) }, '요점')));
+  } else if (g === 'draft') {
+    c.append(el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: () => draftSheet(i) }, '초안 보기·발송')));
+  } else if (i.status === '오류' || i.status === '대기') {
+    c.append(el('div', { class: 'btns' }, el('button', { onclick: () => replySheet(i) }, '다시 시도')));
+  }
+  return c;
+}
+
+async function act(label, action, data) {
+  try { toast(label + '…'); const j = await api(action, data); await refresh(true); return j; }
+  catch (e) { toast(e.message); }
+}
+function decide(i, d) {
+  if (d === '삭제' && !confirm('휴지통으로 보냅니다(30일 내 복구 가능). 계속할까요?')) return;
+  act(d, 'decide', { thread: i.thread, decision: d });
+}
+function summarize(i) { act('요점 정리 요청', 'summarize', { thread: i.thread }); }
+
+function openSheet(...kids) {
+  const s = $('#sheet'); s.textContent = ''; s.append(...kids);
+  s.style.display = 'block'; $('#bg').style.display = 'block'; $('#bg').onclick = closeSheet;
+}
+function closeSheet() { $('#sheet').style.display = 'none'; $('#bg').style.display = 'none'; }
+
+function replySheet(i) {
+  const instr = el('textarea', { placeholder: '무슨 내용으로 답할지, 꼭 넣거나 빼야 할 것' }, i.instr || '');
+  const tone = el('input', { placeholder: '예: 정중한 존댓말 / 친근한 반말', value: i.tone || '' });
+  openSheet(el('h2', {}, '답장 지시'), el('div', { class: 'from' }, i.from + ' · ' + i.subject),
+    el('label', {}, '답장지시'), instr, el('label', {}, '어투'), tone,
+    el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '취소'),
+      el('button', { class: 'b pri', onclick: async () => { closeSheet(); await act('초안 요청', 'reply', { thread: i.thread, instr: instr.value, tone: tone.value }); } }, '초안 만들기')));
+}
+
+async function contactSheet(i) {
+  let c;
+  try { c = (await api('contact', { email: i.from })).contact; } catch (e) { return toast(e.message); }
+  const f = (lab, v, sug) => { const inp = el('input', { value: v || sug || '' }); return [el('label', {}, lab + (sug && !v ? ' (추천값)' : '')), inp, inp]; };
+  const rel = f('관계', c.relation, c.sRelation), hon = f('호칭', c.honorific, c.sHonorific),
+        self = f('자칭', c.selfRef, c.sSelf), tone = f('기본 어투', c.tone, c.sTone);
+  openSheet(el('h2', {}, '연락처 확인'), el('div', { class: 'from' }, c.email),
+    rel.slice(0, 2), hon.slice(0, 2), self.slice(0, 2), tone.slice(0, 2),
+    el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '취소'),
+      el('button', { class: 'b pri', onclick: async () => {
+        closeSheet();
+        await act('저장', 'saveContact', { email: c.email, relation: rel[2].value, honorific: hon[2].value, selfRef: self[2].value, tone: tone[2].value });
+      } }, '저장')));
+}
+
+async function draftSheet(i) {
+  let d;
+  try { d = (await api('draft', { thread: i.thread })).draft; } catch (e) { return toast(e.message); }
+  const body = el('textarea', { style: 'min-height:260px' }, d.body);
+  openSheet(el('h2', {}, '답장 초안'), el('div', { class: 'from' }, '받는 사람: ' + d.to), el('div', { class: 'subj' }, d.subject),
+    el('label', {}, '본문 (수정 가능)'), body,
+    el('div', { class: 'btns' },
+      el('button', { class: 'b', onclick: async () => { try { await api('saveDraft', { thread: i.thread, body: body.value }); toast('초안 저장됨'); } catch (e) { toast(e.message); } } }, '수정 저장'),
+      el('button', { class: 'b', onclick: () => { closeSheet(); act('직접 처리로 표시', 'direct', { thread: i.thread }); } }, '직접 처리')),
+    el('div', { class: 'btns' }, el('button', { class: 'b pri', onclick: async () => {
+      if (!confirm('받는 사람: ' + d.to + '\n\n이 초안을 지금 발송합니다. 되돌릴 수 없습니다.')) return;
+      try { await api('saveDraft', { thread: i.thread, body: body.value }); } catch (e) { return toast(e.message); }
+      closeSheet(); await act('발송', 'send', { thread: i.thread });
+    } }, '발송')));
+}
+
+function startTimer() { clearInterval(timer); timer = setInterval(() => { if (!document.hidden && LS.getItem('tk')) refresh(true); }, 30000); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && LS.getItem('tk')) refresh(true); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+render();
+if (LS.getItem('tk')) { refresh(true); startTimer(); }
+</script>
+</body>
+</html>
