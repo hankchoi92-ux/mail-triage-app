@@ -132,7 +132,7 @@ function render() {
   const cnt = { todo: 0, draft: 0, wait: 0 };
   items.forEach(i => cnt[group(i)]++);
   app.append(el('header', {},
-    el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('div', {}, window.PublicKeyCredential ? el('button', { onclick: toggleFaceId, style: 'margin-right:6px' }, LS.getItem('fid') ? '🔒 Face ID 끄기' : '🔓 Face ID 켜기') : null, el('button', { onclick: () => refresh(false) }, '새로고침'))),
+    el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end' }, pushSupported() ? el('button', { onclick: togglePush }, pushOn ? '🔔 알림 끄기' : '🔕 알림 켜기') : null, window.PublicKeyCredential ? el('button', { onclick: toggleFaceId }, LS.getItem('fid') ? '🔒 Face ID 끄기' : '🔓 Face ID 켜기') : null, el('button', { onclick: () => refresh(false) }, '새로고침'))),
     el('nav', {}, [['todo', '결정 필요'], ['draft', '초안·발송'], ['wait', '진행중']].map(([k, n]) =>
       el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n, cnt[k] ? el('span', { class: 'n' }, String(cnt[k])) : null)))));
   const main = el('main'); app.append(main);
@@ -468,8 +468,40 @@ document.addEventListener('visibilitychange', () => {
   if (LS.getItem('fid') && hiddenAt && Date.now() - hiddenAt > 30000) { locked = true; render(); return; }
   if (LS.getItem('tk') && !locked) { refresh.first = true; refresh(true); }
 });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-render();
+// ── 웹 푸시 알림 (iOS 16.4+, 홈 화면에 추가된 앱에서만 / 권한 요청은 사용자 탭 직후에만 가능)
+let pushOn = false;
+function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!window.PUSH_URL; }
+function urlB64ToBytes(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const b = atob(s), o = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) o[i] = b.charCodeAt(i); return o; }
+async function pushPost(path, data) {
+  const r = await fetch(window.PUSH_URL + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ token: LS.getItem('tk') }, data)) });
+  const j = await r.json(); if (!j.ok) throw new Error(j.error || '서버 오류'); return j;
+}
+async function checkPush() {
+  if (!pushSupported()) return;
+  try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); const on = !!s && Notification.permission === 'granted'; if (on !== pushOn) { pushOn = on; if (!locked) render(); } } catch (e) {}
+}
+async function togglePush() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const cur = await reg.pushManager.getSubscription();
+    if (pushOn && cur) { // 끄기: 서버 구독 삭제 후 기기 구독 해제
+      try { await pushPost('/unsubscribe', { subscription: cur.toJSON() }); } catch (e) {}
+      await cur.unsubscribe(); pushOn = false; toast('알림을 껐습니다'); render(); return;
+    }
+    if (!window.matchMedia('(display-mode: standalone)').matches && !navigator.standalone) { toast('홈 화면에 추가한 앱에서 켜 주세요'); return; }
+    const perm = await Notification.requestPermission(); // 탭 직후 바로 호출해야 iOS가 허용 창을 띄움
+    if (perm !== 'granted') { toast('알림이 거부됐습니다. 설정 앱 → 알림에서 허용해 주세요'); return; }
+    if (cur) await cur.unsubscribe(); // 이전 구독 초기화
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(window.VAPID_PUBLIC_KEY) });
+    await pushPost('/subscribe', { subscription: sub.toJSON() });
+    pushOn = true; toast('알림을 켰습니다'); render();
+  } catch (e) { toast('알림 설정 실패: ' + (e.message || e.name)); }
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'refresh' && LS.getItem('tk') && !locked) { refresh.first = true; refresh(true); } });
+}
+render(); checkPush();
 if (LS.getItem('tk') && !locked) { refresh(true); startTimer(); }
 </script>
 </body>
