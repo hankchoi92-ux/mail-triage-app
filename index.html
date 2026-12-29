@@ -127,10 +127,11 @@ function group(it) {
 async function refresh(quiet) {
   if (refresh.first === undefined) refresh.first = true;
   if (busy || locked) return; busy = true;
-  const show = !quiet || refresh.first; // 진행 표시: 직접 새로고침·앱 열 때 자동 sync (30초 주기 조용한 갱신은 제외)
+  const show = !quiet || (refresh.first && !!watchWarn); // sync: ⟳ 직접 누를 때, 또는 앱을 열 때 Push 경고가 있을 때만 (평소엔 목록만 읽음)
+  refresh.first = false;
   if (show) { clearTimeout(stTimer); syncing = true; stMsg = '새로 가져오는 중…'; stErr = false; render(); }
   let ok = true;
-  try { if (show) { refresh.first = false; try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
+  try { if (show) { try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
   catch (e) { ok = false; toast(e.message); stMsg = '오류: ' + e.message; stErr = true; }
   busy = false; syncing = false;
   if (show) { if (ok) { stMsg = '새로고침 완료'; stErr = false; } stTimer = setTimeout(() => { stMsg = ''; stErr = false; if (!locked) render(); }, ok ? 1800 : 5000); } else if (ok) stMsg = '';
