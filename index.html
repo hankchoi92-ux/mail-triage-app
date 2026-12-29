@@ -39,6 +39,10 @@ button.del{color:var(--del)!important}
 button:disabled{opacity:.5}
 .state{font-size:13px;margin-top:8px;color:var(--warn)}
 .sum{white-space:pre-wrap;font-size:14px;background:var(--bg);border-radius:10px;padding:8px;margin-top:8px}
+.who{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:2px 0}
+.badge.new{color:var(--warn)}
+.lnk{background:none;border:0;color:var(--pri);padding:6px 0;font-size:14px}
+.full{white-space:pre-wrap;word-break:break-word;font-size:14px;background:var(--bg);border-radius:10px;padding:10px;margin-top:4px;max-height:50vh;overflow:auto}
 .empty{text-align:center;color:var(--sub);padding:40px 10px}
 .sheetbg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10;display:none}
 .sheet{position:fixed;left:0;right:0;bottom:0;max-height:92vh;overflow:auto;background:var(--card);border-radius:18px 18px 0 0;padding:16px 14px calc(16px + env(safe-area-inset-bottom));z-index:11;display:none;max-width:720px;margin:0 auto}
@@ -124,9 +128,22 @@ function renderLogin(app) {
 }
 
 function card(i) {
+  const REC = { '삭제': '추천: 삭제(휴지통)', '보관': '추천: 보관(받은편지함에서 치움)', '답장': '추천: 답장 필요' };
+  const who = el('div', { class: 'who' }, el('b', {}, i.senderName || i.from),
+    i.relation ? el('span', { class: 'badge' }, i.relation) : el('span', { class: 'badge new' }, '관계 미등록'));
+  const bodyBox = el('div', { class: 'full', style: 'display:none' });
+  const toggle = el('button', { class: 'lnk', onclick: async () => {
+    if (bodyBox.style.display === 'block') { bodyBox.style.display = 'none'; toggle.textContent = '본문 보기'; return; }
+    toggle.textContent = '불러오는 중…';
+    try {
+      const j = await api('body', { thread: i.thread });
+      bodyBox.textContent = j.body + (j.truncated ? '\n…(이하 생략, Gmail에서 전체 보기)' : '') + (j.attachments.length ? '\n\n📎 ' + j.attachments.join(', ') : '');
+      bodyBox.style.display = 'block'; toggle.textContent = '본문 접기';
+    } catch (e) { toast(e.message); toggle.textContent = '본문 보기'; }
+  } }, '본문 보기');
   const c = el('div', { class: 'card' },
-    el('div', { class: 'meta' }, i.date, i.rec ? el('span', { class: 'badge ' + i.rec }, '추천 ' + i.rec) : null, i.status ? el('span', { class: 'badge' }, i.status) : null),
-    el('div', { class: 'from' }, i.from), el('div', { class: 'subj' }, i.subject), el('div', { class: 'snip' }, i.snippet));
+    el('div', { class: 'meta' }, i.date, i.rec ? el('span', { class: 'badge ' + i.rec }, REC[i.rec] || ('추천 ' + i.rec)) : null, i.status ? el('span', { class: 'badge' }, i.status) : null),
+    who, el('div', { class: 'from' }, i.from), el('div', { class: 'subj' }, i.subject), el('div', { class: 'snip' }, i.snippet), toggle, bodyBox);
   if (i.summary) c.append(el('div', { class: 'sum' }, i.summary));
   if (i.memo) c.append(el('div', { class: 'state' }, i.memo));
   const g = group(i);
@@ -137,7 +154,8 @@ function card(i) {
       el('button', { class: 'del', onclick: () => decide(i, '삭제') }, '삭제'),
       el('button', { onclick: () => decide(i, '보관') }, '보관'),
       el('button', { class: 'pri', onclick: () => replySheet(i) }, '답장'),
-      el('button', { onclick: () => summarize(i) }, '요점')));
+      el('button', { onclick: () => summarize(i) }, 'AI 요점')),
+      el('div', { class: 'state', style: 'color:var(--sub)' }, '보관 = 받은편지함에서만 치움(전체보관함에 남아 검색 가능) · 삭제 = 휴지통 30일'));
   } else if (g === 'draft') {
     c.append(el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: () => draftSheet(i) }, '초안 보기·발송')));
   } else if (i.status === '오류' || i.status === '대기') {
