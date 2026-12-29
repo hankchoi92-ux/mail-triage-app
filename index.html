@@ -272,9 +272,10 @@ function claudeSheet(i) {
     let pref = ''; try { pref = (await api('calPref', { thread: i.thread })).color || ''; } catch (e) {}
     let j; try { j = parseJson(out); } catch (e) { return say('a', '일정을 읽지 못했어요. 다시 시도해 주세요.'); }
     if (!j.events || !j.events.length) return say('a', j.note || '캘린더에 넣을 일정이 없어요.');
-    const COLORS = [['', '기본', '#9aa0a6'], ['4', '연분홍', '#e67c73'], ['6', '귤', '#f4511e'], ['10', '바질', '#0b8043'], ['2', '유칼립투스', '#33b679']];
+    const COLORS = [['', '기본', '#9aa0a6'], ['4', '연분홍', '#e67c73'], ['6', '귤(업무)', '#f4511e'], ['10', '바질', '#0b8043'], ['9', '파랑(블루베리)', '#3f51b5']];
     const rows = j.events.map(e => {
-      let color = pref;
+      const school = /\.ac\.kr|inha|school|univ|로스쿨/i.test(i.from + ' ' + i.senderName);
+      let color = pref || (e.category === 'school' || (!e.category && school) ? '6' : '9');
       const f = (v, ph, type) => el('input', { type: type || 'text', placeholder: ph, value: v || '' });
       const ck = el('input', { type: 'checkbox' }); ck.checked = true;
       const title = f(e.title, '제목'), date = f(e.date, '', 'date'), st = f(e.start, '', 'time'), en = f(e.end, '', 'time'),
