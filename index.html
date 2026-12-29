@@ -49,6 +49,8 @@ button:disabled{opacity:.5}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--pri);color:var(--pri);background:none;border-radius:99px;padding:7px 12px;font-size:14px}
 .ev{border:1px solid var(--line);border-radius:12px;padding:8px;margin:6px 0;background:var(--bg)}
 .ev .g{display:flex;gap:6px}.ev .g>*{flex:1;min-width:0}
+.sw{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}.sw button{border:2px solid transparent;border-radius:99px;padding:5px 10px;font-size:13px;background:var(--card);color:var(--tx)}
+.sw button.on{border-color:var(--tx);font-weight:600}.sw i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:4px;vertical-align:-1px}
 .ev small{color:var(--sub);display:block;margin-top:4px}
 .ev label.ck{display:flex;gap:8px;align-items:center;margin:0 0 6px;font-size:14px;color:var(--tx)}
 .ev label.ck input{width:auto}
@@ -266,21 +268,27 @@ function claudeSheet(i) {
     } catch (e) { w.textContent = '⚠ ' + e.message; }
     finally { working = false; }
   };
-  const showEvents = out => {
+  const showEvents = async out => {
+    let pref = ''; try { pref = (await api('calPref', { thread: i.thread })).color || ''; } catch (e) {}
     let j; try { j = parseJson(out); } catch (e) { return say('a', '일정을 읽지 못했어요. 다시 시도해 주세요.'); }
     if (!j.events || !j.events.length) return say('a', j.note || '캘린더에 넣을 일정이 없어요.');
+    const COLORS = [['', '기본', '#9aa0a6'], ['4', '연분홍', '#e67c73'], ['6', '귤', '#f4511e'], ['10', '바질', '#0b8043'], ['2', '유칼립투스', '#33b679']];
     const rows = j.events.map(e => {
+      let color = pref;
       const f = (v, ph, type) => el('input', { type: type || 'text', placeholder: ph, value: v || '' });
       const ck = el('input', { type: 'checkbox' }); ck.checked = true;
       const title = f(e.title, '제목'), date = f(e.date, '', 'date'), st = f(e.start, '', 'time'), en = f(e.end, '', 'time'),
             loc = f(e.location, '장소'), rem = f(String(e.reminderMin || 60), '알림(분 전)', 'number');
       const all = el('input', { type: 'checkbox' }); all.checked = !!e.allDay;
+      const sw = el('div', { class: 'sw' });
+      const paint = () => { sw.textContent = ''; COLORS.forEach(([v, n, hex]) => sw.append(el('button', { class: color === v ? 'on' : '', onclick: () => { color = v; paint(); } }, el('i', { style: 'background:' + hex }), n))); };
+      paint();
       const box = el('div', { class: 'ev' },
         el('label', { class: 'ck' }, ck, '추가', el('span', { style: 'margin-left:auto' }, el('label', { class: 'ck', style: 'margin:0' }, all, '종일'))),
-        title, el('div', { class: 'g', style: 'margin-top:6px' }, date, st, en), loc,
+        title, el('div', { class: 'g', style: 'margin-top:6px' }, date, st, en), loc, sw,
         el('div', { class: 'g', style: 'margin-top:6px;align-items:center' }, el('span', { class: 'from' }, '알림(분 전)'), rem),
         e.notes ? el('small', {}, '메모: ' + e.notes) : null, e.reason ? el('small', {}, '근거: ' + e.reason) : null);
-      return { box, get: () => ck.checked ? { title: title.value, date: date.value, start: st.value, end: en.value, allDay: all.checked, location: loc.value, notes: e.notes || '', reminderMin: Number(rem.value) || 0 } : null };
+      return { box, get: () => ck.checked ? { title: title.value, date: date.value, start: st.value, end: en.value, allDay: all.checked, location: loc.value, notes: e.notes || '', reminderMin: Number(rem.value) || 0, color } : null };
     });
     const wrap = el('div', { class: 'm a', style: 'max-width:100%;width:100%' }, '일정 후보를 고르거나 고친 뒤 추가하세요.' + (j.note ? '\n' + j.note : ''), rows.map(r => r.box),
       el('div', { class: 'btns' }, el('button', { class: 'b pri', onclick: async ev => {
