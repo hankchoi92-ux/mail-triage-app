@@ -230,10 +230,13 @@ function card(i) {
       el('div', { class: 'state', style: 'color:var(--sub)' }, '보관 = 폴더(라벨)를 골라 보관 · 삭제 = 휴지통 30일'));
   } else if (g === 'draft') {
     c.append(el('div', { class: 'btns' }, el('button', { onclick: () => cancelReply(i) }, '답장 취소'), el('button', { class: 'pri', onclick: () => draftSheet(i) }, '초안 보기·발송')));
-  } else if (i.status === '오류' || i.status === '대기') {
-    c.append(el('div', { class: 'btns' }, el('button', { onclick: () => cancelReply(i) }, '답장 취소'), el('button', { onclick: () => replySheet(i) }, '다시 시도')));
-  } else if (i.status === '초안요청중') {
-    c.append(el('div', { class: 'btns' }, el('button', { onclick: () => cancelReply(i) }, '답장 취소')));
+  } else {
+    // 진행중 탭: 경과 시간을 보여 주고, 어떤 상태에서도 취소할 수 있게 한다
+    const info = el('div', { class: 'state elapsed', 'data-since': i.since || '', 'data-st': i.status || '' });
+    paintElapsed(info);
+    c.append(info);
+    c.append(el('div', { class: 'btns' }, el('button', { onclick: () => cancelReply(i) }, '답장 취소'),
+      i.status === '초안요청중' ? null : el('button', { onclick: () => replySheet(i) }, '다시 시도')));
   }
   return c;
 }
@@ -242,8 +245,18 @@ async function act(label, action, data) {
   try { toast(label + '…'); const j = await api(action, data); if (action === 'decide' && (data.decision === '삭제' || data.decision === '보관')) LS.removeItem('cc_' + data.thread); await refresh(true); return j; }
   catch (e) { toast(e.message); }
 }
+function paintElapsed(n) {
+  const since = Number(n.getAttribute('data-since')) || 0, st = n.getAttribute('data-st');
+  const sec = since ? Math.max(0, Math.floor((Date.now() - since) / 1000)) : -1;
+  const t = sec < 0 ? '' : ' · 경과 ' + (sec >= 60 ? Math.floor(sec / 60) + '분 ' : '') + (sec % 60) + '초';
+  if (st === '초안요청중') n.textContent = '⏳ Claude가 초안을 쓰는 중' + t + (sec > 240 ? ' — 오래 걸리고 있어요. 취소하고 다시 요청할 수 있어요' : ' (보통 1분 안팎)');
+  else if (st === '대기') n.textContent = '⏸ 대기 중' + t;
+  else if (st === '오류') n.textContent = '⚠ 오류가 났어요. 취소하거나 다시 시도하세요';
+  else n.textContent = '⚠ 요청이 시작되지 않고 멈춰 있어요. 취소하거나 다시 시도하세요';
+}
+setInterval(() => document.querySelectorAll('.elapsed').forEach(paintElapsed), 1000);
 function cancelReply(i) {
-  const msg = i.status === '초안완료' ? '답장을 취소하고 결정 필요로 되돌립니다. 만들어진 초안은 Gmail 초안함에 남습니다(앱에서는 사라짐). 계속할까요?' : '답장을 취소하고 결정 필요로 되돌립니다. 계속할까요?';
+  const msg = i.status === '초안완료' ? '답장을 취소하고 결정 필요로 되돌립니다. 만들어진 초안은 Gmail 초안함에서도 삭제됩니다. 계속할까요?' : '답장을 취소하고 결정 필요로 되돌립니다. 계속할까요?';
   if (!confirm(msg)) return;
   act('답장 취소', 'cancelReply', { thread: i.thread });
 }
