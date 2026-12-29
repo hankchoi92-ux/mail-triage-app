@@ -311,10 +311,14 @@ function claudeSheet(i) {
       const looksVideo = !!found || /줌|zoom|화상|비대면|온라인|meet|teams|웹엑스/i.test(String(e.location || ''));
       let mode = looksVideo ? 'video' : 'etc';
       vurl.value = found ? found[0] : ''; loc.value = looksVideo ? '' : (e.location || '');
+      const saved = { v: '', l: '' };
       const seg = el('div', { class: 'seg' });
       const applyMode = () => {
         seg.textContent = '';
         [['video', '📹 화상회의'], ['etc', '📍 기타(직접입력)']].forEach(([v, n]) => seg.append(el('button', { type: 'button', class: mode === v ? 'on' : '', onclick: () => { mode = v; applyMode(); } }, n)));
+        // 선택하지 않은 쪽 칸은 비워 보이게 하고, 다시 고르면 값을 되살린다
+        if (mode === 'video') { if (vurl.value) saved.v = vurl.value; else vurl.value = saved.v; if (loc.value) saved.l = loc.value; loc.value = ''; }
+        else { if (loc.value) saved.l = loc.value; else loc.value = saved.l; if (vurl.value) saved.v = vurl.value; vurl.value = ''; }
         vurl.disabled = mode !== 'video'; loc.disabled = mode !== 'etc';
       };
       applyMode();
