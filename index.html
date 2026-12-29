@@ -84,7 +84,7 @@ textarea{min-height:110px;resize:vertical}
 'use strict';
 const $ = s => document.querySelector(s);
 const LS = window.localStorage;
-let items = [], tab = 'todo', busy = false, timer = null; let watchWarn = '';
+let items = (() => { try { return LS.getItem('tk') ? JSON.parse(LS.getItem('cache') || '[]') : []; } catch (e) { return []; } })(), tab = 'todo', busy = false, timer = null; let watchWarn = '';
 let locked = !!window.localStorage.getItem('fid'), hiddenAt = 0;
 const LBLREC = {}; let LBLQ = [];
 async function runLblQ() { const q = LBLQ; LBLQ = []; for (const f of q) await f(); }
@@ -120,19 +120,19 @@ function group(it) {
 async function refresh(quiet) {
   if (refresh.first === undefined) refresh.first = true;
   if (busy || locked) return; busy = true;
-  try { if (!quiet || refresh.first) { refresh.first = false; try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
+  try { if (!quiet || refresh.first) { refresh.first = false; try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
   catch (e) { toast(e.message); }
   busy = false; render();
 }
 
 function render() {
   const app = $('#app'); app.textContent = '';
-  if (!LS.getItem('tk')) return renderLogin(app);
+  if (!LS.getItem('tk')) { LS.removeItem('cache'); items = []; return renderLogin(app); }
   if (locked && LS.getItem('fid')) return renderLock(app);
   const cnt = { todo: 0, draft: 0, wait: 0 };
   items.forEach(i => cnt[group(i)]++);
   app.append(el('header', {},
-    el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end' }, pushSupported() ? el('button', { onclick: togglePush }, pushOn ? '🔔 알림 끄기' : '🔕 알림 켜기') : null, window.PublicKeyCredential ? el('button', { onclick: toggleFaceId }, LS.getItem('fid') ? '🔒 Face ID 끄기' : '🔓 Face ID 켜기') : null, el('button', { onclick: () => refresh(false) }, '새로고침'))),
+    el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end' }, el('button', { onclick: togglePush }, pushOn ? '🔔 알림 끄기' : '🔕 알림 켜기'), window.PublicKeyCredential ? el('button', { onclick: toggleFaceId }, LS.getItem('fid') ? '🔒 Face ID 끄기' : '🔓 Face ID 켜기') : null, el('button', { onclick: () => refresh(false) }, '새로고침'))),
     el('nav', {}, [['todo', '결정 필요'], ['draft', '초안·발송'], ['wait', '진행중']].map(([k, n]) =>
       el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n, cnt[k] ? el('span', { class: 'n' }, String(cnt[k])) : null)))));
   const main = el('main'); app.append(main);
@@ -481,6 +481,7 @@ async function checkPush() {
   try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); const on = !!s && Notification.permission === 'granted'; if (on !== pushOn) { pushOn = on; if (!locked) render(); } } catch (e) {}
 }
 async function togglePush() {
+  if (!pushSupported()) { toast('이 화면에서는 알림을 켤 수 없습니다. iOS 16.4 이상, 홈 화면에 추가한 앱에서 열어 주세요'); return; }
   try {
     const reg = await navigator.serviceWorker.ready;
     const cur = await reg.pushManager.getSubscription();
