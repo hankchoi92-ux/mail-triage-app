@@ -314,7 +314,8 @@ function claudeSheet(i) {
   const hist = [];
   const CK = 'cc_' + i.thread; // 상담 내용은 이 기기에 저장해 두고, 삭제·보관하면 지운다
   let store = []; try { store = JSON.parse(LS.getItem(CK) || '[]'); } catch (e) {}
-  const remember = m => { store.push(m); try { LS.setItem(CK, JSON.stringify(store.slice(-40))); } catch (e) {} };
+  const save = () => { try { LS.setItem(CK, JSON.stringify(store.slice(-40))); } catch (e) {} };
+  const remember = m => { store.push(m); save(); return m; };
   const log = el('div', { class: 'msgs' });
   const input = el('input', { placeholder: '이 메일에 대해 무엇이든 물어보세요' });
   const say = (cls, t) => { const m = el('div', { class: 'm ' + cls }, t); log.append(m); log.scrollTop = log.scrollHeight; return m; };
@@ -333,13 +334,15 @@ function claudeSheet(i) {
     try {
       const out = await askAI(i.thread, kind, text, hist, n => { w.textContent = '⏳ ' + label + '… ' + ((n + 1) * 3) + '초'; });
       w.remove();
-      if (kind === 'events') { remember({ c: 'ev', x: out }); return showEvents(out); }
+      if (kind === 'events') { return showEvents(out, remember({ c: 'ev', x: out })); }
       say('a', out); hist.push({ role: 'assistant', text: out }); remember({ c: 'a', x: out, k: kind }); if (kind === 'summary') track('summary', log.lastChild);
     } catch (e) { w.textContent = '⚠ ' + e.message; }
     finally { working = false; }
   };
-  const showEvents = async out => {
-    let pref = ''; try { pref = (await api('calPref', { thread: i.thread })).color || ''; } catch (e) {}
+  const showEvents = async (out, ent) => {
+    let pref = '';
+    if (ent && ent.p !== undefined) pref = ent.p; // 저장해 둔 색 선호가 있으면 서버를 기다리지 않고 바로 그린다
+    else { try { pref = (await api('calPref', { thread: i.thread })).color || ''; } catch (e) {} if (ent) { ent.p = pref; save(); } }
     let j; try { j = parseJson(out); } catch (e) { return track('events', say('a', '일정을 읽지 못했어요. 다시 시도해 주세요.')); }
     if (!j.events || !j.events.length) return track('events', say('a', j.note || '캘린더에 넣을 일정이 없어요.'));
     const COLORS = [['', '기본', '#9aa0a6'], ['4', '연분홍', '#e67c73'], ['6', '귤(업무)', '#f4511e'], ['10', '바질', '#0b8043'], ['9', '파랑(블루베리)', '#3f51b5']];
@@ -405,7 +408,7 @@ function claudeSheet(i) {
     log, el('div', { class: 'g', style: 'display:flex;gap:6px' }, input, el('button', { class: 'b pri', style: 'flex:0 0 72px', onclick: send }, '보내기')),
     el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '닫기')),
     el('div', { class: 'state', style: 'color:var(--sub)' }, 'Claude는 이 메일 내용만 보고 답하며, 발송·삭제·일정 등록은 직접 버튼을 눌러야 실행됩니다.'));
-  (async () => { for (const m of store.slice()) { if (m.c === 'ev') await showEvents(m.x); else { const mm = say(m.c, m.x); if (m.k === 'summary') track('summary', mm); hist.push({ role: m.c === 'u' ? 'user' : 'assistant', text: m.x }); } } })();
+  (async () => { for (const m of store.slice()) { if (m.c === 'ev') await showEvents(m.x, m); else { const mm = say(m.c, m.x); if (m.k === 'summary') track('summary', mm); hist.push({ role: m.c === 'u' ? 'user' : 'assistant', text: m.x }); } } })();
 }
 
 const TONES = ['정중한 존댓말', '격식체 존댓말', '친근한 존댓말', '간결한 존댓말', '친근한 반말'];
