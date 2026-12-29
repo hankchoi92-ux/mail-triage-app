@@ -197,13 +197,12 @@ async function archiveSheet(i) {
   try { labels = (await api('labels')).labels; } catch (e) { return toast(e.message); }
   const go = async name => { closeSheet(); await act('보관', 'decide', { thread: i.thread, decision: '보관', label: name }); };
   const head = el('div', { class: 'from' }, (i.senderName || i.from) + ' · ' + i.subject);
-  // 추천: 이 보낸 사람에게 마지막으로 쓴 폴더 → 없으면 학교 메일은 학교/공지로 제안
-  let rec = i.labelRec && labels.indexOf(i.labelRec) !== -1 ? i.labelRec : '', why = '이 보낸 사람에게 마지막으로 쓴 폴더';
-  if (!rec && /\.ac\.kr|inha/i.test(i.from) && labels.indexOf('학교/공지') !== -1) { rec = '학교/공지'; why = '학교 메일이라 제안(처음 보는 보낸 사람)'; }
+  let rec = '', why = '';
+  try { const r = await api('labelRec', { thread: i.thread }); if (r.label && labels.indexOf(r.label) !== -1) { rec = r.label; why = r.why; } } catch (e) {}
   const main = () => openSheet(el('h2', {}, '어느 폴더로 보관할까요?'), head,
     el('div', { class: 'btns', style: 'flex-direction:column' },
       rec ? el('button', { class: 'b pri', style: 'text-align:left;padding:14px', onclick: () => go(rec) }, '① 추천: ' + rec, el('div', { style: 'font-size:12px;font-weight:400;opacity:.85' }, why))
-          : el('button', { class: 'b', disabled: 'disabled', style: 'text-align:left;padding:14px' }, '① 추천 없음', el('div', { class: 'from' }, '처음 보는 보낸 사람이라 추천할 폴더가 없어요')),
+          : el('button', { class: 'b', disabled: 'disabled', style: 'text-align:left;padding:14px' }, '① 추천 없음', el('div', { class: 'from' }, '지난 기록과 키워드로 판단할 근거가 없어요. 직접 골라 주세요(다음부터 기억합니다)')),
       el('button', { class: 'b', style: 'text-align:left;padding:14px', onclick: pick }, '② 직접 선택', el('div', { class: 'from' }, '폴더 목록에서 고르거나 새로 만들기'))),
     el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '취소')));
   const pick = () => {
