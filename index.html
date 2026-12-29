@@ -265,19 +265,19 @@ function decide(i, d) {
   act(d, 'decide', { thread: i.thread, decision: d });
 }
 
-async function archiveSheet(i) {
+async function archiveSheet(i, after) {
   let labels = [];
   try { labels = (await api('labels')).labels; } catch (e) { return toast(e.message); }
   const go = async name => { closeSheet(); await act('보관', 'decide', { thread: i.thread, decision: '보관', label: name }); };
   const head = el('div', { class: 'from' }, (i.senderName || i.from) + ' · ' + i.subject);
   let rec = '', why = '';
   try { const r = await api('labelRec', { thread: i.thread }); if (r.label && labels.indexOf(r.label) !== -1) { rec = r.label; why = r.why; } } catch (e) {}
-  const main = () => openSheet(el('h2', {}, '어느 폴더로 보관할까요?'), head,
+  const main = () => openSheet(el('h2', {}, after ? '받은 메일을 어느 폴더에 보관할까요?' : '어느 폴더로 보관할까요?'), after ? el('div', { class: 'from' }, '보낸 답장도 같은 스레드라 같은 폴더에 함께 보관됩니다') : null, head,
     el('div', { class: 'btns', style: 'flex-direction:column' },
       rec ? el('button', { class: 'b pri', style: 'text-align:left;padding:14px', onclick: () => go(rec) }, '① 추천: ' + rec, el('div', { style: 'font-size:12px;font-weight:400;opacity:.85' }, why))
           : el('button', { class: 'b', disabled: 'disabled', style: 'text-align:left;padding:14px' }, '① 추천 없음', el('div', { class: 'from' }, '지난 기록과 키워드로 판단할 근거가 없어요. 직접 골라 주세요(다음부터 기억합니다)')),
       el('button', { class: 'b', style: 'text-align:left;padding:14px', onclick: pick }, '② 직접 선택', el('div', { class: 'from' }, '폴더 목록에서 고르거나 새로 만들기'))),
-    el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '취소')));
+    el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, after ? '받은편지함에 그대로 두기' : '취소')));
   const pick = () => {
     const nw = el('input', { placeholder: '새 폴더 이름 (예: 학교/특강)' });
     openSheet(el('h2', {}, '폴더 선택'), head,
@@ -321,12 +321,13 @@ async function draftSheet(i) {
     el('label', {}, '본문 (수정 가능)'), body,
     el('div', { class: 'btns' },
       el('button', { class: 'b', onclick: () => { rwBox.style.display = rwBox.style.display === 'none' ? 'block' : 'none'; if (rwBox.style.display === 'block') rw.focus(); } }, '재작성'),
-      el('button', { class: 'b', onclick: () => { closeSheet(); act('직접 처리로 표시', 'direct', { thread: i.thread }); } }, '직접 처리')),
+      el('button', { class: 'b', onclick: () => { closeSheet(); act('직접 처리로 표시', 'direct', { thread: i.thread }).then(j => { if (j && j.item && j.item.status === '종료') archiveSheet(i, true); }); } }, '직접 처리')),
     rwBox,
     el('div', { class: 'btns' }, el('button', { class: 'b pri', onclick: async () => {
       if (!confirm('받는 사람: ' + d.to + '\n\n화면에 보이는 이 내용으로 지금 발송합니다. 되돌릴 수 없습니다.')) return;
       try { await api('saveDraft', { thread: i.thread, body: body.value }); } catch (e) { return toast(e.message); }
-      closeSheet(); await act('발송', 'send', { thread: i.thread });
+      closeSheet(); const j = await act('발송', 'send', { thread: i.thread });
+      if (j && j.item && j.item.status === '발송완료') archiveSheet(i, true); // 보낸 뒤 받은 메일(답장 포함 스레드)을 폴더에 보관
     } }, '발송')));
 }
 
