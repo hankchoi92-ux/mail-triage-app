@@ -327,7 +327,7 @@ function parseJson(t) {
 function claudeSheet(i) {
   const hist = [];
   const CK = 'cc_' + i.thread; // 상담 내용은 이 기기에 저장해 두고, 삭제·보관하면 지운다
-  let store = []; try { store = JSON.parse(LS.getItem(CK) || '[]'); } catch (e) {}
+  let store = []; try { store = JSON.parse(LS.getItem(CK) || '[]').filter(m => m.k !== 'summary'); } catch (e) {} // 요약은 이제 카드의 AI 요약 버튼에서 보므로, 예전에 저장된 요약은 상담창에서 뺀다
   const save = () => { try { LS.setItem(CK, JSON.stringify(store.slice(-40))); } catch (e) {} };
   const remember = m => { store.push(m); save(); return m; };
   const log = el('div', { class: 'msgs' });
