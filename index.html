@@ -21,6 +21,12 @@ header{position:sticky;top:0;z-index:5;background:var(--pri);color:#fff;padding:
 header .row{display:flex;align-items:center;justify-content:space-between;padding-bottom:8px}
 header h1{font-size:18px;margin:0}
 header button{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:8px;padding:6px 10px;font-size:14px}
+header .ib{width:44px;height:44px;padding:0;font-size:21px;line-height:1;border-radius:12px;display:inline-flex;align-items:center;justify-content:center}
+header .tools{display:flex;gap:10px}
+.stbar{background:rgba(0,0,0,.18);color:#fff;font-size:13px;padding:5px 14px;margin:0 -14px;text-align:center}
+.stbar.err{background:#b91c1c}
+.spin{display:inline-block;animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 nav{display:flex;gap:4px}
 nav button{flex:1;background:none;border:0;color:rgba(255,255,255,.75);padding:9px 4px;font-size:15px;border-bottom:3px solid transparent}
 nav .n{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;margin-left:5px;border-radius:99px;background:#dc2626;color:#fff;font-size:12px;font-weight:700;line-height:1}
@@ -84,6 +90,7 @@ textarea{min-height:110px;resize:vertical}
 'use strict';
 const $ = s => document.querySelector(s);
 const LS = window.localStorage;
+let syncing = false, stMsg = '', stErr = false, stTimer = null;
 let items = (() => { try { return LS.getItem('tk') ? JSON.parse(LS.getItem('cache') || '[]') : []; } catch (e) { return []; } })(), tab = 'todo', busy = false, timer = null; let watchWarn = '';
 let locked = !!window.localStorage.getItem('fid'), hiddenAt = 0;
 const LBLREC = {}; let LBLQ = [];
@@ -120,9 +127,14 @@ function group(it) {
 async function refresh(quiet) {
   if (refresh.first === undefined) refresh.first = true;
   if (busy || locked) return; busy = true;
-  try { if (!quiet || refresh.first) { refresh.first = false; try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
-  catch (e) { toast(e.message); }
-  busy = false; render();
+  const show = !quiet || refresh.first; // 진행 표시: 직접 새로고침·앱 열 때 자동 sync (30초 주기 조용한 갱신은 제외)
+  if (show) { clearTimeout(stTimer); syncing = true; stMsg = '새로 가져오는 중…'; stErr = false; render(); }
+  let ok = true;
+  try { if (show) { refresh.first = false; try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
+  catch (e) { ok = false; toast(e.message); stMsg = '오류: ' + e.message; stErr = true; }
+  busy = false; syncing = false;
+  if (show) { if (ok) { stMsg = '새로고침 완료'; stErr = false; } stTimer = setTimeout(() => { stMsg = ''; stErr = false; if (!locked) render(); }, ok ? 1800 : 5000); } else if (ok) stMsg = '';
+  render();
 }
 
 function render() {
@@ -131,8 +143,10 @@ function render() {
   if (locked && LS.getItem('fid')) return renderLock(app);
   const cnt = { todo: 0, draft: 0, wait: 0 };
   items.forEach(i => cnt[group(i)]++);
+  setBadge(cnt.todo + cnt.draft);
   app.append(el('header', {},
-    el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end' }, el('button', { onclick: togglePush }, pushOn ? '🔔 알림 끄기' : '🔕 알림 켜기'), window.PublicKeyCredential ? el('button', { onclick: toggleFaceId }, LS.getItem('fid') ? '🔒 Face ID 끄기' : '🔓 Face ID 켜기') : null, el('button', { onclick: () => refresh(false) }, '새로고침'))),
+    el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('div', { class: 'tools' }, el('button', { class: 'ib', onclick: togglePush, 'aria-label': pushOn ? '알림 끄기' : '알림 켜기', title: pushOn ? '알림 끄기' : '알림 켜기' }, pushOn ? '🔔' : '🔕'), window.PublicKeyCredential ? el('button', { class: 'ib', onclick: toggleFaceId, 'aria-label': LS.getItem('fid') ? 'Face ID 잠금 끄기' : 'Face ID 잠금 켜기', title: LS.getItem('fid') ? 'Face ID 잠금 끄기' : 'Face ID 잠금 켜기' }, LS.getItem('fid') ? '🔒' : '🔓') : null, el('button', { class: 'ib', onclick: () => refresh(false), 'aria-label': '새로고침', title: '새로고침' }, el('span', { class: syncing ? 'spin' : '' }, '⟳')))),
+    stMsg ? el('div', { class: 'stbar' + (stErr ? ' err' : ''), role: 'status' }, stMsg) : null,
     el('nav', {}, [['todo', '결정 필요'], ['draft', '초안·발송'], ['wait', '진행중']].map(([k, n]) =>
       el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n, cnt[k] ? el('span', { class: 'n' }, String(cnt[k])) : null)))));
   const main = el('main'); app.append(main);
@@ -471,6 +485,8 @@ document.addEventListener('visibilitychange', () => {
 // ── 웹 푸시 알림 (iOS 16.4+, 홈 화면에 추가된 앱에서만 / 권한 요청은 사용자 탭 직후에만 가능)
 let pushOn = false;
 function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!window.PUSH_URL; }
+// 앱 아이콘 숫자 배지(할 일 = 결정 필요 + 초안·발송). iOS는 홈 화면 앱 + 알림 허용 필요.
+function setBadge(n) { try { if (!navigator.setAppBadge) return; if (n > 0) navigator.setAppBadge(n).catch(() => {}); else navigator.clearAppBadge().catch(() => {}); } catch (e) {} }
 function urlB64ToBytes(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const b = atob(s), o = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) o[i] = b.charCodeAt(i); return o; }
 async function pushPost(path, data) {
   const r = await fetch(window.PUSH_URL + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ token: LS.getItem('tk') }, data)) });
