@@ -109,8 +109,9 @@ function group(it) {
 }
 
 async function refresh(quiet) {
+  if (refresh.first === undefined) refresh.first = true;
   if (busy) return; busy = true;
-  try { items = (await api('list')).items; if (!quiet) toast('새로고침 완료'); }
+  try { if (!quiet || refresh.first) { refresh.first = false; try { await api('sync'); } catch (e) {} } items = (await api('list')).items; if (!quiet) toast('새로고침 완료'); }
   catch (e) { toast(e.message); }
   busy = false; render();
 }
@@ -359,7 +360,7 @@ async function relationSheet(i) {
 }
 
 function startTimer() { clearInterval(timer); timer = setInterval(() => { if (!document.hidden && LS.getItem('tk')) refresh(true); }, 30000); }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && LS.getItem('tk')) refresh(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && LS.getItem('tk')) { refresh.first = true; refresh(true); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
 if (LS.getItem('tk')) { refresh(true); startTimer(); }
