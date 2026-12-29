@@ -23,6 +23,7 @@ header h1{font-size:18px;margin:0}
 header button{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:8px;padding:6px 10px;font-size:14px}
 nav{display:flex;gap:4px}
 nav button{flex:1;background:none;border:0;color:rgba(255,255,255,.75);padding:9px 4px;font-size:15px;border-bottom:3px solid transparent}
+nav .n{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;margin-left:5px;border-radius:99px;background:#dc2626;color:#fff;font-size:12px;font-weight:700;line-height:1}
 nav button.on{color:#fff;border-color:#fff;font-weight:600}
 main{padding:10px;max-width:720px;margin:0 auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
@@ -84,6 +85,8 @@ textarea{min-height:110px;resize:vertical}
 const $ = s => document.querySelector(s);
 const LS = window.localStorage;
 let items = [], tab = 'todo', busy = false, timer = null;
+const LBLREC = {}; let LBLQ = [];
+async function runLblQ() { const q = LBLQ; LBLQ = []; for (const f of q) await f(); }
 
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -129,11 +132,12 @@ function render() {
   app.append(el('header', {},
     el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('button', { onclick: () => refresh(false) }, '새로고침')),
     el('nav', {}, [['todo', '결정 필요'], ['draft', '초안·발송'], ['wait', '진행중']].map(([k, n]) =>
-      el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n + (cnt[k] ? ' ' + cnt[k] : ''))))));
+      el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n, cnt[k] ? el('span', { class: 'n' }, String(cnt[k])) : null)))));
   const main = el('main'); app.append(main);
   const list = items.filter(i => group(i) === tab);
   if (!list.length) main.append(el('div', { class: 'empty' }, tab === 'todo' ? '결정할 메일이 없습니다 🎉' : '항목이 없습니다'));
   list.forEach(i => main.append(card(i)));
+  runLblQ();
 }
 
 function renderLogin(app) {
@@ -160,8 +164,14 @@ function card(i) {
       bodyBox.style.display = 'block'; toggle.textContent = '본문 접기';
     } catch (e) { toast(e.message); toggle.textContent = '본문 보기'; }
   } }, '본문 보기');
+  const recBadge = i.rec ? el('span', { class: 'badge ' + i.rec }, REC[i.rec] || ('추천 ' + i.rec)) : null;
+  if (recBadge && i.rec === '보관' && !i.labelRec && i.status !== '연락처확인') {
+    const hit = LBLREC[i.thread];
+    if (hit !== undefined) { if (hit) recBadge.textContent = '추천: 보관 → ' + hit; }
+    else LBLQ.push(async () => { try { const r = await api('labelRec', { thread: i.thread }); LBLREC[i.thread] = r.label || ''; i.labelRec = r.label || i.labelRec; if (r.label) recBadge.textContent = '추천: 보관 → ' + r.label; } catch (e) {} });
+  }
   const c = el('div', { class: 'card' },
-    el('div', { class: 'meta' }, i.date, i.rec ? el('span', { class: 'badge ' + i.rec }, REC[i.rec] || ('추천 ' + i.rec)) : null, i.status ? el('span', { class: 'badge' }, i.status) : null),
+    el('div', { class: 'meta' }, i.date, recBadge, i.status ? el('span', { class: 'badge' }, i.status) : null),
     who, el('div', { class: 'from' }, i.from), el('div', { class: 'subj' }, i.subject), el('div', { class: 'snip' }, i.snippet), toggle, bodyBox);
   if (i.summary) c.append(el('div', { class: 'sum' }, i.summary));
   if (i.memo) c.append(el('div', { class: 'state' }, i.memo));
@@ -226,7 +236,7 @@ function closeSheet() { $('#sheet').style.display = 'none'; $('#bg').style.displ
 function replySheet(i) {
   const instr = el('textarea', { placeholder: '무슨 내용으로 답할지, 꼭 넣거나 빼야 할 것' }, i.instr || '');
   const tone = el('input', { placeholder: '예: 정중한 존댓말 / 친근한 반말', value: i.tone || '' });
-  openSheet(el('h2', {}, '답장 지시'), el('div', { class: 'from' }, i.from + ' · ' + i.subject),
+  openSheet(el('h2', {}, '답장 지시'), el('div', { class: 'from' }, (i.senderName || i.from) + ' · ' + i.subject),
     el('label', {}, '답장지시'), instr, el('label', {}, '어투'), tone,
     el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '취소'),
       el('button', { class: 'b pri', onclick: async () => { closeSheet(); await act('초안 요청', 'reply', { thread: i.thread, instr: instr.value, tone: tone.value }); } }, '초안 만들기')));
@@ -358,7 +368,7 @@ function claudeSheet(i) {
   };
   const send = () => { const t = input.value.trim(); if (!t) return; input.value = ''; say('u', t); run('chat', '답변 작성 중', t).then(() => {}); hist.push({ role: 'user', text: t }); };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
-  openSheet(el('h2', {}, '🤖 Claude 상담'), el('div', { class: 'from' }, i.from + ' · ' + i.subject),
+  openSheet(el('h2', {}, '🤖 Claude 상담'), el('div', { class: 'from' }, (i.senderName || i.from) + ' · ' + i.subject),
     el('div', { class: 'chips', style: 'margin-top:8px' },
       el('button', { class: 'chip', onclick: () => run('summary', '요약 중') }, '📝 AI 요약'),
       el('button', { class: 'chip', onclick: () => run('events', '일정 찾는 중') }, '📅 캘린더')),
