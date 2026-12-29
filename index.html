@@ -220,7 +220,7 @@ function card(i) {
   if (i.memo) c.append(el('div', { class: 'state' }, i.memo));
   const g = group(i);
   if (g === 'todo' && i.status === '연락처확인') {
-    c.append(el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: () => relationSheet(i) }, '관계·호칭 확인')));
+    c.append(el('div', { class: 'btns' }, el('button', { onclick: () => cancelReply(i) }, '답장 취소'), el('button', { class: 'pri', onclick: () => relationSheet(i) }, '관계·호칭 확인')));
   } else if (g === 'todo') {
     c.append(el('div', { class: 'btns' },
       el('button', { class: 'del', onclick: () => decide(i, '삭제') }, '삭제'),
@@ -229,9 +229,11 @@ function card(i) {
       el('button', { onclick: () => claudeSheet(i) }, '🤖 Claude')),
       el('div', { class: 'state', style: 'color:var(--sub)' }, '보관 = 폴더(라벨)를 골라 보관 · 삭제 = 휴지통 30일'));
   } else if (g === 'draft') {
-    c.append(el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: () => draftSheet(i) }, '초안 보기·발송')));
+    c.append(el('div', { class: 'btns' }, el('button', { onclick: () => cancelReply(i) }, '답장 취소'), el('button', { class: 'pri', onclick: () => draftSheet(i) }, '초안 보기·발송')));
   } else if (i.status === '오류' || i.status === '대기') {
-    c.append(el('div', { class: 'btns' }, el('button', { onclick: () => replySheet(i) }, '다시 시도')));
+    c.append(el('div', { class: 'btns' }, el('button', { onclick: () => cancelReply(i) }, '답장 취소'), el('button', { onclick: () => replySheet(i) }, '다시 시도')));
+  } else if (i.status === '초안요청중') {
+    c.append(el('div', { class: 'btns' }, el('button', { onclick: () => cancelReply(i) }, '답장 취소')));
   }
   return c;
 }
@@ -239,6 +241,11 @@ function card(i) {
 async function act(label, action, data) {
   try { toast(label + '…'); const j = await api(action, data); if (action === 'decide' && (data.decision === '삭제' || data.decision === '보관')) LS.removeItem('cc_' + data.thread); await refresh(true); return j; }
   catch (e) { toast(e.message); }
+}
+function cancelReply(i) {
+  const msg = i.status === '초안완료' ? '답장을 취소하고 결정 필요로 되돌립니다. 만들어진 초안은 Gmail 초안함에 남습니다(앱에서는 사라짐). 계속할까요?' : '답장을 취소하고 결정 필요로 되돌립니다. 계속할까요?';
+  if (!confirm(msg)) return;
+  act('답장 취소', 'cancelReply', { thread: i.thread });
 }
 function decide(i, d) {
   if (d === '삭제' && !confirm('휴지통으로 보냅니다(30일 내 복구 가능). 계속할까요?')) return;
