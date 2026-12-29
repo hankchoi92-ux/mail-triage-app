@@ -84,7 +84,7 @@ textarea{min-height:110px;resize:vertical}
 'use strict';
 const $ = s => document.querySelector(s);
 const LS = window.localStorage;
-let items = [], tab = 'todo', busy = false, timer = null;
+let items = [], tab = 'todo', busy = false, timer = null; let watchWarn = '';
 const LBLREC = {}; let LBLQ = [];
 async function runLblQ() { const q = LBLQ; LBLQ = []; for (const f of q) await f(); }
 
@@ -119,7 +119,7 @@ function group(it) {
 async function refresh(quiet) {
   if (refresh.first === undefined) refresh.first = true;
   if (busy) return; busy = true;
-  try { if (!quiet || refresh.first) { refresh.first = false; try { await api('sync'); } catch (e) {} } items = (await api('list')).items; if (!quiet) toast('새로고침 완료'); }
+  try { if (!quiet || refresh.first) { refresh.first = false; try { await api('sync'); } catch (e) {} } const lr = await api('list'); items = lr.items; watchWarn = lr.watchWarn || ''; if (!quiet) toast('새로고침 완료'); }
   catch (e) { toast(e.message); }
   busy = false; render();
 }
@@ -134,6 +134,7 @@ function render() {
     el('nav', {}, [['todo', '결정 필요'], ['draft', '초안·발송'], ['wait', '진행중']].map(([k, n]) =>
       el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n, cnt[k] ? el('span', { class: 'n' }, String(cnt[k])) : null)))));
   const main = el('main'); app.append(main);
+  if (watchWarn) main.append(el('div', { class: 'empty', style: 'background:#fff3cd;color:#664d03;padding:10px;border-radius:8px;margin-bottom:8px;font-size:13px' }, '⚠ ' + watchWarn));
   const list = items.filter(i => group(i) === tab);
   if (!list.length) main.append(el('div', { class: 'empty' }, tab === 'todo' ? '결정할 메일이 없습니다 🎉' : '항목이 없습니다'));
   list.forEach(i => main.append(card(i)));
