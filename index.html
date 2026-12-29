@@ -141,7 +141,7 @@ function renderLogin(app) {
 }
 
 function card(i) {
-  const REC = { '삭제': '추천: 삭제(휴지통)', '보관': '추천: 보관(받은편지함에서 치움)', '답장': '추천: 답장 필요' };
+  const REC = { '삭제': '추천: 삭제(휴지통)', '보관': i.labelRec ? '추천: 보관 → ' + i.labelRec : '추천: 보관 (폴더 선택)', '답장': '추천: 답장 필요' };
   const who = el('div', { class: 'who' }, el('b', {}, i.senderName || i.from),
     el('button', { class: 'badge' + (i.relation ? '' : ' new'), style: 'background:none;color:inherit', onclick: () => relationSheet(i) }, (i.relation || '관계 미등록') + ' ✎'));
   const bodyBox = el('div', { class: 'full', style: 'display:none' });
@@ -165,10 +165,10 @@ function card(i) {
   } else if (g === 'todo') {
     c.append(el('div', { class: 'btns' },
       el('button', { class: 'del', onclick: () => decide(i, '삭제') }, '삭제'),
-      el('button', { onclick: () => decide(i, '보관') }, '보관'),
+      el('button', { onclick: () => archiveSheet(i) }, '보관'),
       el('button', { class: 'pri', onclick: () => replySheet(i) }, '답장'),
       el('button', { onclick: () => claudeSheet(i) }, '🤖 Claude')),
-      el('div', { class: 'state', style: 'color:var(--sub)' }, '보관 = 받은편지함에서만 치움(전체보관함에 남아 검색 가능) · 삭제 = 휴지통 30일'));
+      el('div', { class: 'state', style: 'color:var(--sub)' }, '보관 = 폴더(라벨)를 골라 보관 · 삭제 = 휴지통 30일'));
   } else if (g === 'draft') {
     c.append(el('div', { class: 'btns' }, el('button', { class: 'pri', onclick: () => draftSheet(i) }, '초안 보기·발송')));
   } else if (i.status === '오류' || i.status === '대기') {
@@ -184,6 +184,21 @@ async function act(label, action, data) {
 function decide(i, d) {
   if (d === '삭제' && !confirm('휴지통으로 보냅니다(30일 내 복구 가능). 계속할까요?')) return;
   act(d, 'decide', { thread: i.thread, decision: d });
+}
+
+async function archiveSheet(i) {
+  let labels = [];
+  try { labels = (await api('labels')).labels; } catch (e) { return toast(e.message); }
+  const go = async name => { closeSheet(); await act('보관', 'decide', { thread: i.thread, decision: '보관', label: name }); };
+  const rec = i.labelRec && labels.indexOf(i.labelRec) !== -1 ? i.labelRec : '';
+  const nw = el('input', { placeholder: '새 폴더 이름 (예: 학교/특강)' });
+  openSheet(el('h2', {}, '어느 폴더로 보관할까요?'), el('div', { class: 'from' }, (i.senderName || i.from) + ' · ' + i.subject),
+    rec ? el('button', { class: 'cand', style: 'border-color:var(--pri)', onclick: () => go(rec) }, el('b', {}, '⭐ ' + rec), el('div', { class: 'from' }, '이 보낸 사람에게 마지막으로 쓴 폴더')) : null,
+    labels.filter(n => n !== rec).map(n => el('button', { class: 'cand', onclick: () => go(n) }, el('b', {}, n))),
+    el('button', { class: 'cand', onclick: () => go('') }, el('b', {}, '폴더 없이 보관'), el('div', { class: 'from' }, '받은편지함에서만 치우고 전체보관함에 남김')),
+    el('label', {}, '새 폴더 만들기'), nw,
+    el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '취소'),
+      el('button', { class: 'b pri', onclick: () => { const v = nw.value.trim(); if (!v) return toast('폴더 이름을 입력하세요'); go(v); } }, '만들고 보관')));
 }
 
 function openSheet(...kids) {
