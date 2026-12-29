@@ -341,7 +341,7 @@ function claudeSheet(i) {
         try {
           const r = await api('calAdd', { thread: i.thread, events: picked });
           toast('캘린더에 ' + r.created.length + '건 추가' + (r.skipped.length ? ' (중복 ' + r.skipped.length + '건 제외)' : ''));
-          wrap.append(el('div', { class: 'state' }, '✅ 추가됨: ' + r.created.join(', ') + (r.skipped.length ? ' / 이미 있음: ' + r.skipped.join(', ') : '')));
+          closeSheet(); // 완료되면 창을 닫는다
         } catch (e) { toast(e.message); ev.target.disabled = false; }
       } }, '캘린더에 추가')));
     log.append(wrap); log.scrollTop = log.scrollHeight;
