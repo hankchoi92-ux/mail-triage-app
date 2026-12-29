@@ -53,7 +53,7 @@ button:disabled{opacity:.5}
 .msgs{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto;margin:8px 0}
 .m{padding:8px 10px;border-radius:12px;font-size:14px;white-space:pre-wrap;word-break:break-word;max-width:92%}
 .m.u{align-self:flex-end;background:var(--pri);color:#fff}.m.a{align-self:flex-start;background:var(--bg)}
-.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--pri);color:var(--pri);background:none;border-radius:99px;padding:7px 12px;font-size:14px}.chip.on{background:var(--pri);color:#fff}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--pri);color:var(--pri);background:none;border-radius:99px;padding:7px 12px;font-size:14px}.chip.on{background:var(--pri);color:#fff}.row2{display:flex;gap:16px;margin-top:4px}
 .ev{border:1px solid var(--line);border-radius:12px;padding:8px;margin:6px 0;background:var(--bg)}
 .ev .g{display:flex;gap:6px}.ev .g>*{flex:1;min-width:0}
 .sw{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}.sw button{border:2px solid transparent;border-radius:99px;padding:5px 10px;font-size:13px;background:var(--card);color:var(--tx)}
@@ -90,6 +90,7 @@ textarea{min-height:110px;resize:vertical}
 'use strict';
 const $ = s => document.querySelector(s);
 const LS = window.localStorage;
+const SUMC = {}; // 카드의 AI 요약 결과(이 화면을 연 동안만)
 let syncing = false, stMsg = '', stErr = false, stTimer = null;
 let items = (() => { try { return LS.getItem('tk') ? JSON.parse(LS.getItem('cache') || '[]') : []; } catch (e) { return []; } })(), tab = 'todo', busy = false, timer = null; let watchWarn = '';
 let locked = !!window.localStorage.getItem('fid'), hiddenAt = 0;
@@ -182,6 +183,16 @@ function card(i) {
       bodyBox.style.display = 'block'; toggle.textContent = '본문 접기';
     } catch (e) { toast(e.message); toggle.textContent = '본문 보기'; }
   } }, '본문 보기');
+  const sumBox = el('div', { class: 'full', style: 'display:none' });
+  const sumBtn = el('button', { class: 'lnk', onclick: async () => {
+    if (sumBox.style.display === 'block') { sumBox.style.display = 'none'; sumBtn.textContent = 'AI 요약'; return; }
+    if (SUMC[i.thread]) { sumBox.textContent = SUMC[i.thread]; sumBox.style.display = 'block'; sumBtn.textContent = 'AI 요약 접기'; return; }
+    sumBtn.textContent = '요약 중…'; sumBox.textContent = '⏳ 요약을 만들고 있어요…'; sumBox.style.display = 'block';
+    try {
+      const out = await askAI(i.thread, 'summary', '', [], n => { sumBox.textContent = '⏳ 요약을 만들고 있어요… ' + ((n + 1) * 3) + '초'; });
+      SUMC[i.thread] = out; sumBox.textContent = out; sumBtn.textContent = 'AI 요약 접기';
+    } catch (e) { sumBox.style.display = 'none'; sumBtn.textContent = 'AI 요약'; toast(e.message); }
+  } }, 'AI 요약');
   const recBadge = i.rec ? el('span', { class: 'badge ' + i.rec }, REC[i.rec] || ('추천 ' + i.rec)) : null;
   if (recBadge && i.rec === '보관' && !i.labelRec && i.status !== '연락처확인') {
     const hit = LBLREC[i.thread];
@@ -190,8 +201,7 @@ function card(i) {
   }
   const c = el('div', { class: 'card' },
     el('div', { class: 'meta' }, i.date, recBadge, i.status ? el('span', { class: 'badge' }, i.status) : null),
-    who, el('div', { class: 'from' }, i.from), el('div', { class: 'subj' }, i.subject), el('div', { class: 'snip' }, i.snippet), toggle, bodyBox);
-  if (i.summary) c.append(el('div', { class: 'sum' }, i.summary));
+    who, el('div', { class: 'from' }, i.from), el('div', { class: 'subj' }, i.subject), el('div', { class: 'snip' }, i.snippet), el('div', { class: 'row2' }, toggle, sumBtn), bodyBox, sumBox);
   if (i.memo) c.append(el('div', { class: 'state' }, i.memo));
   const g = group(i);
   if (g === 'todo' && i.status === '연락처확인') {
@@ -319,7 +329,7 @@ function claudeSheet(i) {
   const log = el('div', { class: 'msgs' });
   const input = el('input', { placeholder: '이 메일에 대해 무엇이든 물어보세요' });
   const say = (cls, t) => { const m = el('div', { class: 'm ' + cls }, t); log.append(m); log.scrollTop = log.scrollHeight; return m; };
-  const shown = { summary: [], events: [] }; // 결과를 칩으로 껐다 켤 수 있게 요소를 기억
+  const shown = { attach: [], events: [] }; // 결과를 칩으로 껐다 켤 수 있게 요소를 기억
   const chipEl = {};
   const mkChip = (kind, label, fn) => { const b = el('button', { class: 'chip', onclick: () => {
     const arr = shown[kind];
@@ -335,7 +345,7 @@ function claudeSheet(i) {
       const out = await askAI(i.thread, kind, text, hist, n => { w.textContent = '⏳ ' + label + '… ' + ((n + 1) * 3) + '초'; });
       w.remove();
       if (kind === 'events') { return showEvents(out, remember({ c: 'ev', x: out })); }
-      say('a', out); hist.push({ role: 'assistant', text: out }); remember({ c: 'a', x: out, k: kind }); if (kind === 'summary') track('summary', log.lastChild);
+      say('a', out); hist.push({ role: 'assistant', text: out }); remember({ c: 'a', x: out, k: kind }); if (kind === 'attach') track('attach', log.lastChild);
     } catch (e) { w.textContent = '⚠ ' + e.message; }
     finally { working = false; }
   };
@@ -403,12 +413,13 @@ function claudeSheet(i) {
   input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
   openSheet(el('h2', {}, '🤖 Claude 상담'), el('div', { class: 'from' }, (i.senderName || i.from) + ' · ' + i.subject),
     el('div', { class: 'chips', style: 'margin-top:8px' },
-      mkChip('summary', '📝 AI 요약', () => run('summary', '요약 중')),
+      mkChip('attach', '📎 첨부파일', () => run('attach', '첨부파일 분석 중')),
       mkChip('events', '📅 캘린더', () => run('events', '일정 찾는 중'))),
+    el('div', { class: 'state', style: 'color:var(--sub);margin-top:4px' }, '첨부파일 분석은 토큰을 많이 써서 자동으로 하지 않고, 누를 때만 실행됩니다. 메일 요약은 카드의 AI 요약 버튼을 쓰세요.'),
     log, el('div', { class: 'g', style: 'display:flex;gap:6px' }, input, el('button', { class: 'b pri', style: 'flex:0 0 72px', onclick: send }, '보내기')),
     el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '닫기')),
     el('div', { class: 'state', style: 'color:var(--sub)' }, 'Claude는 이 메일 내용만 보고 답하며, 발송·삭제·일정 등록은 직접 버튼을 눌러야 실행됩니다.'));
-  (async () => { for (const m of store.slice()) { if (m.c === 'ev') await showEvents(m.x, m); else { const mm = say(m.c, m.x); if (m.k === 'summary') track('summary', mm); hist.push({ role: m.c === 'u' ? 'user' : 'assistant', text: m.x }); } } })();
+  (async () => { for (const m of store.slice()) { if (m.c === 'ev') await showEvents(m.x, m); else { const mm = say(m.c, m.x); if (m.k === 'attach') track('attach', mm); hist.push({ role: m.c === 'u' ? 'user' : 'assistant', text: m.x }); } } })();
 }
 
 const TONES = ['정중한 존댓말', '격식체 존댓말', '친근한 존댓말', '간결한 존댓말', '친근한 반말'];
