@@ -179,7 +179,8 @@ async function api(action, data) {
   if (!window.API_URL) throw new Error('앱 설정(config.js)에 API 주소가 없습니다');
   const r = await fetch(window.API_URL, { method: 'POST', body: JSON.stringify(Object.assign({ token: LS.getItem('tk'), action }, data || {})) });
   const j = await r.json();
-  if (!j.ok) { if (j.error === '인증 실패') { LS.removeItem('tk'); render(); } throw new Error(j.error || '오류'); }
+  if (j && j.ms && typeof j.ms === 'object' && (action === 'calAdd' || action === 'calCheck')) { try { console.debug('[ms] ' + action, JSON.stringify(j.ms)); } catch (e) {} } // 단계별 소요(숫자만, 개발자 도구 콘솔에서만 보임)
+  if (!j.ok) { if (j.error === '인증 실패') { LS.removeItem('tk'); render(); } const er = new Error(j.error || '오류'); er.data = j; throw er; } // data: 부분 저장 정보(calAdd) 등 오류 응답 본문
   return j;
 }
 
@@ -869,6 +870,7 @@ const isCourtText = (...xs) => { const t = xs.filter(Boolean).join(' '); return 
 const REL_RE = /다다음\s*주|다음\s*주|이번\s*주|다음\s*달|이번\s*달|내일|모레|글피|[월화수목금토일]요일|\d+\s*(일|주)\s*(뒤|후)/;
 const CASE_RE = /\d{4}\s?[가-힣]{1,4}\s?\d{1,7}/; // 사건번호 꼴(2026가합12345)
 const MAX_REM = 5;                       // 구글 캘린더 일정당 알림 상한
+const CAL_CHUNK = 3; // 일정 저장 요청당 최대 건수(서버는 최대 20건을 받으므로 구버전 서버와도 호환)
 const TRAVEL_OPTS = [0, 15, 30, 60, 90]; // 이동 시간(분)
 // 프리셋(분 전). 종일 일정은 당일 0시 기준이라 전날·1주 전 오전 9시로 바꾼다
 function remPreset(name, allDay) {
@@ -1040,14 +1042,60 @@ function claudeSheet(i) {
       const picked = rows.map(r => r.get()).filter(Boolean);
       if (!picked.length) return toast('선택된 일정이 없습니다');
       saveBtn.disabled = true; cbox.style.display = 'none';
+      // 저장: 요청당 CAL_CHUNK건 이하로 나눠 순서대로 보낸다(저장 중 n/N). 서버는 같은 제목·시작을 건너뛰므로 같은 요청을 다시 보내도 중복이 생기지 않는다.
+      // 중간에 한 묶음이 실패하면 이미 만든 일정은 그대로 두고(지우지 않음) 결과를 보여 준 뒤 실패한 묶음부터 `다시 시도`할 수 있다.
+      const blank = () => ({ created: [], skipped: [], travel: [], travelFailed: [], reminderFailed: [] });
+      const agg = blank();   // 끝난 묶음의 합계
+      let cur = blank();     // 실패한 묶음의 부분 저장 결과(다시 시도하면 그 묶음의 응답으로 확정)
+      // 같은 묶음을 다시 보내면 앞선 시도에서 이미 만든 일정이 '중복'으로 돌아온다: 그 제목은 중복이 아니라 만든 것으로 센다(제목이 같아도 한 번에 한 건씩만 상쇄)
+      const settle = (prev, r) => {
+        const skipped = (r.skipped || []).slice();
+        (prev.created || []).forEach(t => { const j = skipped.indexOf(t); if (j > -1) skipped.splice(j, 1); });
+        const left = skipped.slice(); (prev.skipped || []).forEach(t => { const j = left.indexOf(t); if (j > -1) left.splice(j, 1); else skipped.push(t); }); // 앞선 시도에서 건너뛴 일정은 이번 응답에 없어도 잃지 않는다(같은 응답에 있으면 한 번만)
+        const tfail = (r.travelFailed || []).slice(); (prev.travelFailed || []).forEach(t => { if (tfail.indexOf(t) < 0 && (r.travel || []).indexOf('[이동] ' + t) < 0) tfail.push(t); }); // 이동 일정 실패는 이번에 만들어졌거나 다시 실패한 것만 갱신하고, 이번 시도가 거기까지 못 갔으면 유지
+        return { created: (prev.created || []).concat(r.created || []), skipped, travel: (prev.travel || []).concat(r.travel || []), travelFailed: tfail, reminderFailed: (prev.reminderFailed || []).concat(r.reminderFailed || []) };
+      };
+      const chunks = []; for (let k = 0; k < picked.length; k += CAL_CHUNK) chunks.push(picked.slice(k, k + CAL_CHUNK));
+      let nextChunk = 0;
+      const lockRows = on => rows.forEach(r => { r.box.inert = on; r.box.style.opacity = on ? '.6' : ''; r.box.style.pointerEvents = on ? 'none' : ''; }); // 저장·재시도 중에는 후보를 고칠 수 없다(보낸 내용과 화면이 어긋나지 않게)
+      const finish = note => {
+        const tf = agg.travelFailed.length, rf = agg.reminderFailed.length;
+        toast('캘린더에 ' + agg.created.length + '건 추가' + (agg.skipped.length ? ' (중복 ' + agg.skipped.length + '건 제외)' : '') + (agg.travel.length ? ' · 이동 ' + agg.travel.length + '건' : '') + (tf ? ' · 이동 일정 ' + tf + '건은 저장하지 못했어요(원 일정은 저장됨)' : '') + (rf ? ' · 알림 설정 ' + rf + '건 실패(캘린더에서 확인하세요)' : '') + (note || ''), { ms: tf || note || rf ? 5000 : 2600 });
+        store = store.filter(m => m.c !== 'ev'); try { LS.setItem(CK, JSON.stringify(store)); } catch (e) {}
+        closeSheet(); // 완료되면 창을 닫는다
+      };
+      const showPartial = (err, note) => {
+        const done = agg.created.concat(cur.created), dup = agg.skipped.concat(cur.skipped);
+        const handled = cur.created.concat(cur.skipped); // 실패한 묶음 안에서 이미 처리된(만들었거나 이미 있던) 일정은 '저장 못 함'에서 뺀다(표시만, 다시 보낼 범위는 그대로)
+        const rest = picked.slice(nextChunk * CAL_CHUNK).filter(x => { const j = handled.indexOf(x.title); if (j > -1) { handled.splice(j, 1); return false; } return true; });
+        cbox.textContent = '';
+        cbox.append(el('b', {}, '⚠ ' + (done.length ? '일부만 저장됐어요' : '저장하지 못했어요') + ' — ' + err));
+        cbox.append(el('div', { class: 'cl' }, '저장됨(' + done.length + '): ' + (done.join(', ') || '없음')));
+        if (dup.length) cbox.append(el('div', { class: 'cl' }, '건너뜀(이미 있음, ' + dup.length + '): ' + dup.join(', ')));
+        cbox.append(el('div', { class: 'cl' }, '저장 못 함(' + rest.length + '): ' + rest.map(x => x.title).join(', ')));
+        cbox.append(el('small', {}, '이미 저장된 일정은 지우지 않았어요. 다시 시도하면 저장 못 한 일정부터 이어서 저장하고, 이미 있는 일정은 건너뛰어요. 일정을 고치려면 닫은 뒤 다시 저장하세요.'));
+        cbox.append(el('div', { class: 'btns' },
+          el('button', { class: 'b pri', onclick: () => { cbox.style.display = 'none'; doSave(note); } }, '다시 시도'),
+          el('button', { class: 'b', onclick: () => { cbox.style.display = 'none'; lockRows(false); saveBtn.disabled = false; saveBtn.textContent = '캘린더에 추가'; } }, '닫기')));
+        cbox.style.display = 'block'; cbox.scrollIntoView();
+      };
       const doSave = async note => {
-        try {
-          const r = await api('calAdd', { thread: i.thread, events: picked });
-          const tf = (r.travelFailed || []).length;
-          toast('캘린더에 ' + r.created.length + '건 추가' + (r.skipped.length ? ' (중복 ' + r.skipped.length + '건 제외)' : '') + ((r.travel || []).length ? ' · 이동 ' + r.travel.length + '건' : '') + (tf ? ' · 이동 일정 ' + tf + '건은 저장하지 못했어요(원 일정은 저장됨)' : '') + ((r.reminderFailed || []).length ? ' · 알림 설정 ' + r.reminderFailed.length + '건 실패(캘린더에서 확인하세요)' : '') + (note || ''), { ms: tf || note || (r.reminderFailed || []).length ? 5000 : 2600 });
-          store = store.filter(m => m.c !== 'ev'); try { LS.setItem(CK, JSON.stringify(store)); } catch (e) {}
-          closeSheet(); // 완료되면 창을 닫는다
-        } catch (e) { toast(e.message); saveBtn.disabled = false; }
+        saveBtn.disabled = true; lockRows(true);
+        while (nextChunk < chunks.length) {
+          if (chunks.length > 1) saveBtn.textContent = '저장 중 ' + (nextChunk + 1) + '/' + chunks.length;
+          try {
+            const s1 = settle(cur, await api('calAdd', { thread: i.thread, events: chunks[nextChunk] }));
+            Object.keys(agg).forEach(k => { agg[k] = agg[k].concat(s1[k]); });
+            cur = blank(); nextChunk++;
+          } catch (e) {
+            if (e.data && (e.data.created || e.data.skipped)) cur = settle(cur, e.data); // 서버가 알려 준 부분 저장 결과(오류 응답에 들어 있음). 처리 결과 없는 오류(검증 실패 등)는 기존 기록을 건드리지 않는다
+            saveBtn.textContent = '캘린더에 추가';
+            if (!agg.created.length && !agg.skipped.length && !cur.created.length && !cur.skipped.length && !nextChunk) { toast(e.message); saveBtn.disabled = false; lockRows(false); return; } // 아무것도 저장되지 않은 실패는 이전처럼 토스트만
+            return showPartial(e.message, note); // 저장 버튼은 닫기를 누를 때까지 잠가 둔다(다시 시도만 가능: 처음부터 다시 저장하면 집계가 어긋남)
+          }
+        }
+        saveBtn.textContent = '캘린더에 추가';
+        finish(note);
       };
       let chk = null;
       try { chk = await api('calCheck', { thread: i.thread, events: picked }); } catch (e) { chk = null; } // 확인에 실패해도 저장은 막지 않는다
