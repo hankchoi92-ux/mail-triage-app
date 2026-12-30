@@ -71,6 +71,7 @@ input:disabled{opacity:.45;background:var(--line);cursor:not-allowed}
 .ev small{color:var(--sub);display:block;margin-top:4px}
 .ev label.ck{display:flex;gap:8px;align-items:center;margin:0 0 6px;font-size:14px;color:var(--tx)}
 .ev label.ck input{width:auto}
+.ev select{width:100%}.courtbox{display:none;margin-top:6px;padding:10px;border-radius:10px;background:rgba(217,119,6,.14);border:2px solid var(--warn);font-size:14px;color:var(--tx)}.courtbox .cr{margin-top:6px;white-space:pre-line;font-weight:600}.ev.need{border-color:var(--warn);box-shadow:0 0 0 2px var(--warn)}.cl{margin-top:2px;font-size:13px}
 .cand{border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0;width:100%;text-align:left;background:var(--card);color:var(--tx);font-size:14px}
 .cand b{font-size:15px}
 .empty{text-align:center;color:var(--sub);padding:40px 10px}
@@ -861,6 +862,28 @@ function parseJson(t) {
   return JSON.parse(t.slice(a, b + 1));
 }
 
+// ───── 일정 안전(@41): 법원 키워드·알림 프리셋·이동 시간 ─────
+// 법원·재판 관련 키워드(한 곳에서만 관리). 제목·메모·근거·장소·메일 제목에 하나라도 있으면 날짜 확인을 강화한다(오탐 가능: 예 '일정 조정')
+const COURT_KW = ['재판', '기일', '변론', '공판', '법원', '심문', '선고', '조정', '법정', '판결'];
+const isCourtText = (...xs) => { const t = xs.filter(Boolean).join(' '); return COURT_KW.some(k => t.indexOf(k) !== -1); };
+const REL_RE = /다다음\s*주|다음\s*주|이번\s*주|다음\s*달|이번\s*달|내일|모레|글피|[월화수목금토일]요일|\d+\s*(일|주)\s*(뒤|후)/;
+const CASE_RE = /\d{4}\s?[가-힣]{1,4}\s?\d{1,7}/; // 사건번호 꼴(2026가합12345)
+const MAX_REM = 5;                       // 구글 캘린더 일정당 알림 상한
+const TRAVEL_OPTS = [0, 15, 30, 60, 90]; // 이동 시간(분)
+// 프리셋(분 전). 종일 일정은 당일 0시 기준이라 전날·1주 전 오전 9시로 바꾼다
+function remPreset(name, allDay) {
+  if (name === '재판') return allDay ? [9540, 900] : [10080, 1440, 60];
+  return allDay ? [900] : [1440, 60];
+}
+function remLabel(m, allDay) {
+  if (allDay) { const d = Math.ceil(m / 1440), tod = d * 1440 - m; return d + '일 전' + (tod ? ' ' + String(Math.floor(tod / 60)).padStart(2, '0') + ':' + String(tod % 60).padStart(2, '0') : ''); }
+  if (m % 10080 === 0) return (m / 10080) + '주 전';
+  if (m % 1440 === 0) return (m / 1440) + '일 전';
+  if (m % 60 === 0) return (m / 60) + '시간 전';
+  return m + '분 전';
+}
+const remOpts = allDay => allDay ? [360, 900, 2340, 9540] : [10, 30, 60, 120, 180, 360, 720, 1440, 2880, 4320, 10080, 20160];
+
 function claudeSheet(i) {
   const hist = [];
   const CK = 'cc_' + i.thread; // 상담 내용은 이 기기에 저장해 두고, 삭제·보관하면 지운다
@@ -903,7 +926,7 @@ function claudeSheet(i) {
       const f = (v, ph, type) => el('input', { type: type || 'text', placeholder: ph, value: v || '' });
       const ck = el('input', { type: 'checkbox' }); ck.checked = true;
       const title = f(e.title, '제목'), date = f(e.date, '', 'date'), st = f(e.start, '', 'time'), en = f(e.end, '', 'time'),
-            loc = f('', '장소 직접 입력'), vurl = f('', '화상회의 주소(자동 입력, 수정 가능)'), rem = f(String(e.reminderMin || 60), '알림(분 전)', 'number');
+            loc = f('', '장소 직접 입력'), vurl = f('', '화상회의 주소(자동 입력, 수정 가능)');
       const all = el('input', { type: 'checkbox' }); all.checked = !!e.allDay;
       const memo = el('textarea', { placeholder: '메모 (회의 ID·비밀번호 등)', style: 'min-height:84px' });
       memo.value = String(e.notes || '');
@@ -929,25 +952,125 @@ function claudeSheet(i) {
       };
       applyMode();
       const place = el('div', {}, seg, el('div', { style: 'margin-top:6px' }, xf(vurl)), el('div', { style: 'margin-top:6px' }, xf(loc)));
+
+      // 알림: 여러 개(최대 5). 프리셋은 칩을 눌러서만 바뀐다(자동 변경 없음). 기본값=기존과 같은 알림 1개
+      const baseRem = Number(e.reminderMin) > 0 ? Number(e.reminderMin) : 60;
+      let rems = [baseRem];
+      const remBox = el('div', { style: 'margin-top:6px' }), remTags = el('div', { class: 'sw', style: 'margin-top:4px' }), remPre = el('div', { class: 'chips', style: 'margin-top:4px' });
+      const remSel = el('select', { 'aria-label': '알림 추가' }), remMsg = el('small', {}, '');
+      const sameList = (a, b) => a.length === b.length && a.every((x, k) => x === b[k]);
+      const paintRem = () => {
+        const ad = all.checked;
+        remPre.textContent = ''; remTags.textContent = ''; remSel.textContent = '';
+        remPre.append(el('span', { class: 'from', style: 'align-self:center' }, '알림'));
+        [['기본', [baseRem]], ['재판', remPreset('재판', ad)], ['상담/미팅', remPreset('상담/미팅', ad)]].forEach(([n, v]) => {
+          const vs = v.slice().sort((a, b) => b - a);
+          remPre.append(el('button', { type: 'button', class: 'chip' + (sameList(rems, vs) ? ' on' : ''), onclick: () => { rems = vs.slice(); remMsg.textContent = ''; paintRem(); } }, n));
+        });
+        rems.forEach(m => remTags.append(el('button', { type: 'button', 'aria-label': remLabel(m, ad) + ' 알림 지우기', onclick: () => { rems = rems.filter(x => x !== m); remMsg.textContent = ''; paintRem(); } }, remLabel(m, ad) + ' ✕')));
+        if (!rems.length) remTags.append(el('span', { class: 'from' }, '알림 없음'));
+        remSel.append(el('option', { value: '' }, '알림 추가…'));
+        remOpts(ad).forEach(m => { if (rems.indexOf(m) === -1) remSel.append(el('option', { value: String(m) }, remLabel(m, ad))); });
+        remSel.disabled = rems.length >= MAX_REM;
+      };
+      remSel.addEventListener('change', () => {
+        const m = Number(remSel.value); if (!m) return;
+        if (rems.length >= MAX_REM) { remMsg.textContent = '알림은 일정당 최대 ' + MAX_REM + '개예요(구글 캘린더 제한).'; return paintRem(); }
+        rems = rems.concat(m).sort((a, b) => b - a); remMsg.textContent = ''; paintRem();
+      });
+      remBox.append(remPre, remTags, el('div', { style: 'margin-top:4px' }, remSel), remMsg);
+      all.addEventListener('change', () => { paintRem(); paintTravel(); });
+      paintRem();
+
+      // 이동 시간: 선택하면 일정 앞에 `[이동] 제목` 일정(알림 없음)을 따로 만든다. 종일 일정에는 없음
+      let travel = 0;
+      const travBox = el('div', { class: 'chips', style: 'margin-top:6px' });
+      function paintTravel() {
+        travBox.textContent = '';
+        travBox.style.display = all.checked ? 'none' : '';
+        travBox.append(el('span', { class: 'from', style: 'align-self:center' }, '이동 시간'));
+        TRAVEL_OPTS.forEach(m => travBox.append(el('button', { type: 'button', class: 'chip' + (travel === m ? ' on' : ''), onclick: () => { travel = m; paintTravel(); } }, m ? m + '분' : '없음')));
+      }
+      paintTravel();
+
+      // 사건 정보(선택): 일정 메모에만 들어가고 서버 시트·속성에는 저장되지 않는다. 메일에서 뽑은 값이 있으면 미리 채울 뿐, 확정은 사용자가 한다
+      const pre = String(e.title || '') + ' ' + String(e.notes || '') + ' ' + String(i.subject || '');
+      const caseGuess = e.caseNo || (pre.match(CASE_RE) || [''])[0];
+      const caseNo = f(caseGuess, '사건번호 (예: 2026가합12345)'), court = f(e.court || '', '장소/법정 호수 (예: 서울중앙지법 417호)'), access = f(e.access || '', '접속 정보 (화상·전화)');
+      const guessed = !!(caseGuess || e.court || e.access);
+      const caseBox = el('div', { style: 'margin-top:6px' }, el('small', {}, '사건 정보(선택) — 일정 메모에만 저장돼요' + (guessed ? ' · 메일에서 미리 채운 값은 꼭 확인하세요' : '')),
+        el('div', { style: 'margin-top:4px' }, xf(caseNo)), el('div', { style: 'margin-top:6px' }, xf(court)), el('div', { style: 'margin-top:6px' }, xf(access)));
+
+      // 법원·재판 관련 일정: 계산 근거를 눈에 띄게 보이고, 저장 전에 날짜·시각을 원문과 대조했다는 확인을 받는다
+      const cfm = el('input', { type: 'checkbox' });
+      const courtBox = el('div', { class: 'courtbox' },
+        el('b', {}, '⚖ 법원·재판 관련 일정 — 날짜·시각을 원문과 대조하세요'),
+        el('div', { class: 'cr' }, ''),
+        el('label', { class: 'ck', style: 'margin:8px 0 0' }, cfm, '날짜·시각을 원문과 대조했습니다'));
+      const reasonLine = e.reason ? el('small', {}, '근거: ' + e.reason) : null;
+      const isCourt = () => isCourtText(title.value, memo.value, e.reason, e.location, loc.value, i.subject);
+      const refreshCourt = () => {
+        const c = isCourt();
+        courtBox.style.display = c ? 'block' : 'none';
+        if (reasonLine) reasonLine.style.display = c ? 'none' : '';
+        if (c) {
+          const rel = (String(title.value) + ' ' + memo.value + ' ' + (e.reason || '')).match(REL_RE);
+          courtBox.querySelector('.cr').textContent = (e.reason ? '근거: ' + e.reason : '근거가 없어요. 메일 원문의 날짜·시각을 직접 확인하세요.') + (rel ? '\n※ 상대 날짜 표현(“' + rel[0] + '”)이 있어요. 계산이 맞는지 확인하세요.' : '');
+        }
+      };
+      [title, memo, loc].forEach(x => x.addEventListener('input', refreshCourt));
+      [date, st, en, all].forEach(x => x.addEventListener('change', () => { cfm.checked = false; })); // 날짜·시각을 고치면 다시 확인
+      refreshCourt();
+
       const box = el('div', { class: 'ev' },
         el('label', { class: 'ck' }, ck, '추가', el('span', { style: 'margin-left:auto' }, el('label', { class: 'ck', style: 'margin:0' }, all, '종일'))),
-        xf(title), el('div', { class: 'g', style: 'margin-top:6px' }, date, st, en), place, memoBox, sw,
-        el('div', { class: 'g', style: 'margin-top:6px;align-items:center' }, el('span', { class: 'from' }, '알림(분 전)'), rem),
-        e.reason ? el('small', {}, '근거: ' + e.reason) : null);
-      return { box, get: () => ck.checked ? { title: title.value, date: date.value, start: st.value, end: en.value, allDay: all.checked, location: mode === 'video' ? (vurl.value.trim() || '화상회의') : loc.value, notes: memo.value, reminderMin: Number(rem.value) || 0, color } : null };
+        xf(title), el('div', { class: 'g', style: 'margin-top:6px' }, date, st, en), courtBox, place, memoBox, caseBox, sw, remBox, travBox, reasonLine);
+      return {
+        box, cfm,
+        needCfm: () => ck.checked && isCourt() && !cfm.checked,
+        get: () => ck.checked ? { title: title.value, date: date.value, start: st.value, end: en.value, allDay: all.checked, location: mode === 'video' ? (vurl.value.trim() || '화상회의') : loc.value, notes: memo.value, reminders: rems.slice(), reminderMin: rems.length ? rems[rems.length - 1] : 0, color, travelMin: all.checked ? 0 : travel, caseNo: caseNo.value.trim(), court: court.value.trim(), access: access.value.trim() } : null
+      };
     });
-    const wrap = el('div', { class: 'm a', style: 'max-width:100%;width:100%' }, '일정 후보를 고르거나 고친 뒤 추가하세요.' + (j.note ? '\n' + j.note : ''), rows.map(r => r.box),
-      el('div', { class: 'btns' }, el('button', { class: 'b pri', onclick: async ev => {
-        const picked = rows.map(r => r.get()).filter(Boolean);
-        if (!picked.length) return toast('선택된 일정이 없습니다');
-        ev.target.disabled = true;
+    const wrap = el('div', { class: 'm a', style: 'max-width:100%;width:100%' }, '일정 후보를 고르거나 고친 뒤 추가하세요.' + (j.note ? '\n' + j.note : ''), rows.map(r => r.box));
+    const cbox = el('div', { class: 'warnbox', style: 'display:none' });
+    const saveBtn = el('button', { class: 'b pri', onclick: async () => {
+      const bad = rows.find(r => r.needCfm());
+      if (bad) { toast('법원·재판 일정은 “날짜·시각을 원문과 대조했습니다”를 체크해야 저장할 수 있어요', { ms: 4000 }); bad.box.classList.add('need'); bad.cfm.focus(); bad.box.scrollIntoView(); return; }
+      rows.forEach(r => r.box.classList.remove('need'));
+      const picked = rows.map(r => r.get()).filter(Boolean);
+      if (!picked.length) return toast('선택된 일정이 없습니다');
+      saveBtn.disabled = true; cbox.style.display = 'none';
+      const doSave = async note => {
         try {
           const r = await api('calAdd', { thread: i.thread, events: picked });
-          toast('캘린더에 ' + r.created.length + '건 추가' + (r.skipped.length ? ' (중복 ' + r.skipped.length + '건 제외)' : ''));
+          const tf = (r.travelFailed || []).length;
+          toast('캘린더에 ' + r.created.length + '건 추가' + (r.skipped.length ? ' (중복 ' + r.skipped.length + '건 제외)' : '') + ((r.travel || []).length ? ' · 이동 ' + r.travel.length + '건' : '') + (tf ? ' · 이동 일정 ' + tf + '건은 저장하지 못했어요(원 일정은 저장됨)' : '') + ((r.reminderFailed || []).length ? ' · 알림 설정 ' + r.reminderFailed.length + '건 실패(캘린더에서 확인하세요)' : '') + (note || ''), { ms: tf || note || (r.reminderFailed || []).length ? 5000 : 2600 });
           store = store.filter(m => m.c !== 'ev'); try { LS.setItem(CK, JSON.stringify(store)); } catch (e) {}
           closeSheet(); // 완료되면 창을 닫는다
-        } catch (e) { toast(e.message); ev.target.disabled = false; }
-      } }, '캘린더에 추가')));
+        } catch (e) { toast(e.message); saveBtn.disabled = false; }
+      };
+      let chk = null;
+      try { chk = await api('calCheck', { thread: i.thread, events: picked }); } catch (e) { chk = null; } // 확인에 실패해도 저장은 막지 않는다
+      if (!(chk && chk.checked)) return doSave(' · 충돌 확인 못 함');
+      const hit = (chk.items || []).map((it, k) => ({ it, ev: picked[k] })).filter(x => x.it && ((x.it.conflicts || []).length || (x.it.travelConflicts || []).length));
+      const pnote = chk.partial > 0 ? ' · 일부 캘린더(' + chk.partial + '개)는 확인 못 함' : '';
+      if (!hit.length) return doSave(pnote);
+      cbox.textContent = '';
+      cbox.append(el('b', {}, '⚠ 같은 시간대에 이미 일정이 있어요 (저장을 막지는 않아요)'));
+      hit.forEach(({ it, ev }) => {
+        const d = el('div', { style: 'margin-top:8px' }, el('div', {}, '「' + ev.title + '」 ' + ev.date + (ev.allDay ? '' : ' ' + ev.start)));
+        (it.conflicts || []).forEach(c => d.append(el('div', { class: 'cl' }, '• ' + c.title + ' · ' + c.when + (c.cal ? ' · ' + c.cal : ''))));
+        (it.travelConflicts || []).forEach(c => d.append(el('div', { class: 'cl' }, '• (이동 시간과 겹침) ' + c.title + ' · ' + c.when + (c.cal ? ' · ' + c.cal : ''))));
+        (it.allDay || []).forEach(c => d.append(el('small', {}, '참고: 같은 날 종일 일정 ' + c.title + (c.cal ? ' · ' + c.cal : ''))));
+        cbox.append(d);
+      });
+      if (pnote) cbox.append(el('small', {}, pnote.replace(' · ', '')));
+      cbox.append(el('div', { class: 'btns' },
+        el('button', { class: 'b pri', onclick: () => { cbox.style.display = 'none'; doSave(pnote); } }, '그대로 저장'),
+        el('button', { class: 'b', onclick: () => { cbox.style.display = 'none'; saveBtn.disabled = false; } }, '취소')));
+      cbox.style.display = 'block'; cbox.scrollIntoView();
+    } }, '캘린더에 추가');
+    wrap.append(cbox, el('div', { class: 'btns' }, saveBtn));
     log.append(wrap); track('events', wrap); log.scrollTop = log.scrollHeight;
   };
   const send = () => { const t = input.value.trim(); if (!t) return; input.value = ''; say('u', t); remember({ c: 'u', x: t }); run('chat', '답변 작성 중', t).then(() => {}); hist.push({ role: 'user', text: t }); };
