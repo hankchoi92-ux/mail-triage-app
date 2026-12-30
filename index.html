@@ -886,8 +886,6 @@ function remLabel(m, allDay) {
 }
 const remOpts = allDay => allDay ? [360, 900, 2340, 9540] : [10, 30, 60, 120, 180, 360, 720, 1440, 2880, 4320, 10080, 20160];
 
-// 메일 비서(Claude 아티팩트, 읽기 전용). 본인 로그인 필요, 주소 자체는 비밀 아님
-const ASSISTANT_URL = 'https://claude.ai/artifact/2bLhVD81dyRLBtvkAGG52D';
 function claudeSheet(i) {
   const hist = [];
   const CK = 'cc_' + i.thread; // 상담 내용은 이 기기에 저장해 두고, 삭제·보관하면 지운다
@@ -1146,11 +1144,9 @@ function claudeSheet(i) {
   };
   const send = () => { const t = input.value.trim(); if (!t) return; input.value = ''; say('u', t); remember({ c: 'u', x: t }); run('chat', '답변 작성 중', t).then(() => {}); hist.push({ role: 'user', text: t }); };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
-  const hexId = /^[0-9a-f]{8,32}$/i.test(String(i.thread));
   const head = el('div', { class: 'shead', style: 'touch-action:none' },
     el('h2', {}, '🤖 Claude 상담'),
     el('div', { style: 'display:flex;gap:8px;align-items:center' },
-      hexId ? el('a', { href: ASSISTANT_URL + '#t-' + String(i.thread).toLowerCase(), target: '_blank', rel: 'noopener', 'aria-label': '메일 비서에서 과거 메일 검색', title: '메일 비서(과거 메일 검색)', style: 'display:flex;align-items:center;justify-content:center;width:44px;height:44px;border:1px solid var(--pri);border-radius:10px;font-size:20px;text-decoration:none' }, '🔎') : null,
       el('button', { type: 'button', onclick: closeSheet }, '접기 ▾')));
   { // 머리 부분을 아래로 끌면 접힌다
     const sh = $('#sheet'); let y0 = null, dy = 0;
