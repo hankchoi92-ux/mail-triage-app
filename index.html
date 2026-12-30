@@ -897,7 +897,7 @@ function claudeSheet(i) {
   const log = el('div', { class: 'msgs' });
   const input = el('input', { placeholder: '이 메일에 대해 무엇이든 물어보세요' });
   const say = (cls, t) => { const m = el('div', { class: 'm ' + cls }, t); log.append(m); log.scrollTop = log.scrollHeight; return m; };
-  // 상담 근거: 상태 배지 + 근거 메일 카드(원문 보기·Gmail에서 열기·제목 복사). 근거는 서버가 Gmail에서 다시 확인한 것만 온다
+  // 상담 근거: 상태 배지 + 근거 메일 카드(Gmail에서 열기). 근거는 서버가 Gmail에서 다시 확인한 것만 온다
   const showEvidence = ch => {
     if (!ch) return;
     const ST = { answered: '답변 완료', partial: '일부 확인', not_found: '찾지 못함', needs_clarification: '추가 질문 필요' };
@@ -906,29 +906,12 @@ function claudeSheet(i) {
     const box = el('div', { class: 'm a', style: 'width:92%;font-size:13px' },
       el('div', { class: 'from' }, '상태: ' + (ST[ch.status] || '일부 확인') + ' · 근거 메일 ' + evs.length + '건' + (ch.dropped ? ' · 확인되지 않아 제외 ' + ch.dropped + '건' : '')));
     evs.forEach(e => {
-      const body = el('div', { style: 'display:none;margin-top:6px;white-space:pre-wrap;font-size:13px' });
-      let loaded = false;
-      const view = el('button', { type: 'button', class: 'chip', style: 'padding:8px 12px;font-size:13px', onclick: async () => {
-        const open = body.style.display === 'none';
-        if (!open) { body.style.display = 'none'; view.textContent = '원문 보기'; return; }
-        body.style.display = ''; view.textContent = '접기';
-        if (loaded) return;
-        body.textContent = '불러오는 중…';
-        try {
-          const r = await api('threadText', { thread: e.threadId });
-          body.textContent = '';
-          (r.messages || []).forEach(m => body.append(el('div', { style: 'margin-top:6px;padding-top:6px;border-top:1px solid var(--line)' }, el('div', { class: 'from' }, m.date + ' · ' + m.from), m.body)));
-          if (r.total > (r.messages || []).length) body.prepend(el('div', { class: 'from' }, '최근 ' + r.messages.length + '통만 표시(전체 ' + r.total + '통)'));
-          loaded = true;
-        } catch (er) { body.textContent = '⚠ ' + er.message; }
-      } }, '원문 보기');
       const open = el('a', { class: 'chip', href: 'x-safari-https://mail.google.com/mail/mu/mp/#cv/%5Eall/' + e.threadId, style: 'padding:8px 12px;font-size:13px;text-decoration:none' }, 'Gmail에서 열기');
-      const copy = el('button', { type: 'button', class: 'chip', style: 'padding:8px 12px;font-size:13px', onclick: async () => { try { await navigator.clipboard.writeText(e.subject || ''); toast('제목을 복사했어요'); } catch (er) { toast('복사하지 못했어요'); } } }, '제목 복사');
       box.append(el('div', { style: 'margin-top:8px;padding-top:8px;border-top:1px solid var(--line)' },
         el('div', { class: 'from' }, (e.date || '') + ' · ' + (e.from || '')),
         el('div', { style: 'font-weight:600' }, e.subject || '(제목 없음)'),
         e.why ? el('div', { class: 'from' }, e.why) : null,
-        el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px' }, view, open, copy), body));
+        el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px' }, open)));
     });
     log.append(box); log.scrollTop = log.scrollHeight;
     return box;
