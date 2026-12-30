@@ -21,10 +21,9 @@ code{overflow-wrap:anywhere}
 <main>
   <h1>Gmail에서 이 메일 열기</h1>
   <p id="msg">링크를 확인하는 중입니다.</p>
-  <a id="thr" class="pri" href="#" hidden>📱 Gmail 앱에서 이 메일 열기 (시험)</a>
-  <a id="app" href="googlegmail://">📱 Gmail 앱만 열기</a>
+  <a id="app" class="pri" href="googlegmail://">📱 Gmail 앱 열기</a>
   <a id="web" href="#" hidden>🌐 웹으로 열기</a>
-  <p>앱에서 이 메일로 바로 가는 주소는 공식 문서가 없어서 기기에 따라 안 될 수 있습니다. 안 되면 앱만 열고 제목으로 검색하세요.</p>
+  <p>Gmail 아이폰 앱은 특정 메일로 바로 가는 링크를 지원하지 않습니다. 앱을 연 뒤 제목으로 검색하세요.</p>
 </main>
 <script>
 (function(){
@@ -33,7 +32,6 @@ code{overflow-wrap:anywhere}
   if(!m){msg.textContent="대상 메일 정보가 없습니다. 앱만 열 수 있습니다.";return;}
   var id=m[1].toLowerCase();
   msg.textContent="아래 버튼을 눌러 주세요.";
-  var t=document.getElementById("thr");t.hidden=false;t.href="googlegmail:///thread?th="+id;
   var w=document.getElementById("web");w.hidden=false;w.href="https://mail.google.com/mail/u/0/#all/"+id;
 })();
 </script>
