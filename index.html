@@ -51,6 +51,8 @@ button:disabled{opacity:.5}
 .sum{white-space:pre-wrap;font-size:14px;background:var(--bg);border-radius:10px;padding:8px;margin-top:8px}
 .who{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:2px 0}
 .badge.new{color:var(--warn)}
+.badge.fail{color:#fff;background:var(--del);border-color:var(--del);font-weight:600}.card.fufail{border:2px solid var(--del)}
+.fx-row{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 2px;border-bottom:1px solid var(--line);font-size:14px;word-break:break-all}.fx-row button{flex:none;min-width:56px;min-height:40px;padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx)}
 .lnk{background:none;border:0;color:var(--lnk);padding:12px 4px 12px 0;min-height:44px;font-size:14px}
 .full{white-space:pre-wrap;word-break:break-word;font-size:14px;background:var(--bg);border-radius:10px;padding:10px;margin-top:4px;max-height:50vh;overflow:auto}
 .msgs{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto;margin:8px 0}
@@ -183,21 +185,22 @@ function group(it) {
   return 'wait'; // 초안요청중, 대기, 오류 등
 }
 
-async function refresh(quiet) {
+async function refresh(quiet, fast) {
   if (refresh.first === undefined) refresh.first = true;
   if (busy || locked) return; busy = true;
   const show = !quiet || (refresh.first && !!watchWarn); // sync: ⟳ 직접 누를 때, 또는 앱을 열 때 Push 경고가 있을 때만 (평소엔 목록만 읽음)
   refresh.first = false;
   if (show) { clearTimeout(stTimer); syncing = true; stMsg = '새로 가져오는 중…'; stErr = false; render(); }
   let ok = true;
-  let sj = null; try { if (show) { try { sj = await api('sync', quiet ? {} : { manual: true }); } catch (e) {} if (!quiet) followScanSoon(true); } const lr = await api('list'); items = overlayList(lr.items); Object.keys(ERRS).forEach(t => { if (!items.some(x => x.thread === t)) delete ERRS[t]; }); checkRewrites(); try { const live = new Set(items.map(x => 'cc_' + x.thread)); Object.keys(LS).filter(k => k.startsWith('cc_') && !live.has(k)).forEach(k => LS.removeItem(k)); } catch (e) {} try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast(sj && sj.reconciled > 0 ? '새로고침 완료 · Gmail에서 처리된 ' + sj.reconciled + '건을 정리했어요' : '새로고침 완료', { ms: sj && sj.reconciled > 0 ? 4500 : 0 }); }
+  let sj = null; try { if (show) { try { sj = await api('sync', quiet ? {} : { manual: true }); } catch (e) {} if (!quiet) followScanSoon(true); } const lr = await api('list'); const prevSt = {}; items.forEach(x => { prevSt[x.thread] = x.status; }); items = overlayList(lr.items); notifyDrafts(prevSt); Object.keys(ERRS).forEach(t => { if (!items.some(x => x.thread === t)) delete ERRS[t]; }); checkRewrites(); try { const live = new Set(items.map(x => 'cc_' + x.thread)); Object.keys(LS).filter(k => k.startsWith('cc_') && !live.has(k)).forEach(k => LS.removeItem(k)); } catch (e) {} try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast(sj && sj.reconciled > 0 ? '새로고침 완료 · Gmail에서 처리된 ' + sj.reconciled + '건을 정리했어요' : '새로고침 완료', { ms: sj && sj.reconciled > 0 ? 4500 : 0 }); }
   catch (e) { ok = false; toast(e.message); stMsg = '오류: ' + e.message; stErr = true; }
-  busy = false; syncing = false; if (ok) loadFollow();
+  busy = false; syncing = false; if (ok && !fast) loadFollow();
   if (show) { if (ok) { stMsg = '새로고침 완료'; stErr = false; } stTimer = setTimeout(() => { stMsg = ''; stErr = false; if (!locked) render(); }, ok ? 1800 : 5000); } else if (ok) stMsg = '';
   render();
 }
 
 function render() {
+  fastPoll();
   const app = $('#app'); app.textContent = '';
   if (!LS.getItem('tk')) { LS.removeItem('cache'); LS.removeItem('follow'); items = []; FOLLOW = []; return renderLogin(app); }
   if (locked && LS.getItem('fid')) return renderLock(app);
@@ -259,24 +262,76 @@ async function followUndo(f) {
 }
 const FOLLOW_OLD_DAYS = 14; let followOldOpen = false;
 function fmtSent(ms) { const d = new Date(Number(ms)); return isNaN(d) ? '' : (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; }
+const FREE_DOMAINS = ['gmail.com', 'googlemail.com', 'naver.com', 'daum.net', 'hanmail.net', 'kakao.com', 'nate.com', 'outlook.com', 'hotmail.com', 'live.com', 'yahoo.com', 'icloud.com', 'me.com', 'proton.me', 'protonmail.com'];
+function fuAddrList(to) { return (String(to || '').match(/[^\s,;<>"]+@[^\s,;<>"]+/g) || []).map(a => a.toLowerCase()); }
+// 이 사람은 추적 안 함(주소 단위). 서버 목록(후속제외)에 등록하고, 같은 상대의 카드를 바로 치운다. 되돌리기 가능
+async function followExclude(f, kind) {
+  const addrs = fuAddrList(f.to); if (!addrs.length || FPEND[f.thread]) return;
+  let value, msg;
+  if (kind === '도메인') {
+    value = addrs[0].split('@')[1];
+    if (addrs.length !== 1 || FREE_DOMAINS.indexOf(value) !== -1) return toast('이 상대는 주소 단위로만 제외할 수 있어요');
+    msg = '"' + value + '" 도메인 전체(하위 도메인 포함)를 더는 추적하지 않습니다.\n학교·회사·기관 도메인을 통째로 제외하면 그 곳의 다른 사람에게 보낸 메일도 답이 없어도 알려 주지 않아요. 계속할까요?';
+  } else { value = addrs.join(', '); msg = value + '\n이 사람(주소)에게 보낸 메일은 더는 "답 기다리는 중"에 올리지 않습니다. 목록 아래에서 언제든 해제할 수 있어요. 계속할까요?'; }
+  if (!confirm(msg)) return;
+  FPEND[f.thread] = true; const idx = FOLLOW.findIndex(x => x.thread === f.thread);
+  if (idx >= 0) FOLLOW.splice(idx, 1); render();
+  const done = [];
+  try {
+    if (kind === '도메인') { await api('followExclSet', { value, kind: '도메인', on: true, confirmDomain: true }); done.push([value, '도메인']); }
+    else for (const a of addrs) { await api('followExclSet', { value: a, kind: '주소', on: true }); done.push([a, '주소']); }
+    toast(kind === '도메인' ? '도메인을 추적에서 제외했어요' : '이 사람은 더 추적하지 않아요', { ms: 7000, action: { label: '되돌리기', fn: async () => { try { for (const [v, k] of done) await api('followExclSet', { value: v, kind: k, on: false }); toast('제외를 해제했어요'); await loadFollow(); loadFollowExcl(); } catch (e) { toast('해제하지 못했어요: ' + e.message); } } } });
+  } catch (e) { if (idx >= 0) FOLLOW.splice(Math.min(idx, FOLLOW.length), 0, f); toast(e.message); }
+  delete FPEND[f.thread]; try { LS.setItem('follow', JSON.stringify(FOLLOW)); } catch (e) {} render(); loadFollow(); if (fxOpen) loadFollowExcl();
+}
+let FEXCL = null, fxOpen = false; // 제외 목록(후속제외) + 사유별 집계. 패널을 열 때만 읽는다
+async function loadFollowExcl() {
+  try { FEXCL = await api('followExclList'); if (!locked && tab === 'follow' && !autoView) render(); } catch (e) { toast(e.message); }
+}
+async function followExclRelease(it) {
+  try { FEXCL = await api('followExclSet', { value: it.addr, kind: it.kind, on: false }); toast('제외를 해제했어요. 다음 확인 때 다시 추적해요'); await loadFollow(); render(); }
+  catch (e) { toast('해제하지 못했어요: ' + e.message); }
+}
+const FX_LABEL = { noReplyOrList: 'no-reply·목록 주소', selfOnly: '나에게만', manyRcpt: '수신자 4명 이상', listUnsubscribe: '구독 해지 헤더', autoReply: '자동응답(답으로 안 침)', bounce: '반송', userExcluded: '내가 제외' };
+function fxPanel() {
+  const n = FEXCL && FEXCL.items ? FEXCL.items.length : null;
+  const det = el('details', { class: 'old' }, el('summary', {}, '추적 안 하는 사람·도메인' + (n === null ? '' : ' ' + n + '건')));
+  if (fxOpen) det.open = true;
+  det.addEventListener('toggle', () => { fxOpen = det.open; if (fxOpen && !FEXCL) loadFollowExcl(); });
+  if (FEXCL) {
+    if (!FEXCL.items.length) det.append(el('div', { class: 'empty', style: 'font-size:13px;padding:6px 2px;text-align:left' }, '제외한 사람이 없습니다'));
+    FEXCL.items.forEach(it => det.append(el('div', { class: 'fx-row' }, el('span', {}, (it.kind === '도메인' ? '🏢 ' : '👤 ') + it.addr + (it.date ? ' · ' + it.date : '')), el('button', { onclick: () => followExclRelease(it) }, '해제'))));
+    const tot = (FEXCL.stats && FEXCL.stats.total) || {}, parts = Object.keys(FX_LABEL).filter(k => tot[k]).map(k => FX_LABEL[k] + ' ' + tot[k]);
+    det.append(el('div', { class: 'empty', style: 'font-size:12px;padding:8px 2px;text-align:left' }, '자동으로 걸러진 건수(최근 14일, 숫자만): ' + (parts.length ? parts.join(' · ') : '아직 없음')));
+  } else det.append(el('div', { class: 'empty', style: 'font-size:13px;padding:6px 2px' }, '불러오는 중…'));
+  return det;
+}
 function followCard(f) {
-  return el('div', { class: 'card' },
-    el('div', { class: 'meta' }, el('span', { class: 'badge new' }, '답 없음 ' + f.days + '일째'), f.sent ? el('span', {}, '보낸 날짜 ' + fmtSent(f.sent)) : null),
+  const addrs = fuAddrList(f.to), dom = addrs.length === 1 ? addrs[0].split('@')[1] : '';
+  return el('div', { class: 'card' + (f.failed ? ' fufail' : '') },
+    el('div', { class: 'meta' }, f.failed ? el('span', { class: 'badge fail' }, '⚠ 전송 실패') : null, el('span', { class: 'badge new' }, '답 없음 ' + f.days + '일째'), f.sent ? el('span', {}, '보낸 날짜 ' + fmtSent(f.sent)) : null),
     el('div', { class: 'from' }, el('b', {}, '받는 사람 '), rcptEls(f.to)), el('div', { class: 'subj' }, f.subject || '(제목 없음)'),
-    el('div', { class: 'btns' }, el('button', { onclick: () => followMark(f, '무시') }, '무시'), el('button', { onclick: () => followMark(f, '해결') }, '해결'),
-      el('a', { href: f.link, target: '_blank', rel: 'noopener', style: 'flex:1;min-width:70px;padding:11px 8px;border-radius:10px;border:1px solid var(--pri);background:var(--pri);color:#fff;font-size:15px;text-align:center;text-decoration:none' }, 'Gmail에서 열기')));
+    f.failed ? el('div', { style: 'color:var(--del);font-size:13px;margin-top:6px' }, '반송 메일이 도착했어요. 주소가 틀렸거나 받는 쪽에서 받지 못했어요. Gmail에서 확인하고 다시 보내 보세요.') : null,
+    el('div', { class: 'btns' }, el('button', { onclick: () => followMark(f, '무시') }, '이번 건만 무시'), el('button', { onclick: () => followMark(f, '해결') }, '해결'),
+      addrs.length ? el('button', { onclick: () => followExclude(f, '주소') }, '이 사람은 추적 안 함') : null,
+      el('a', { href: f.link, target: '_blank', rel: 'noopener', style: 'flex:1;min-width:70px;padding:11px 8px;border-radius:10px;border:1px solid var(--pri);background:var(--pri);color:#fff;font-size:15px;text-align:center;text-decoration:none' }, 'Gmail에서 열기')),
+    dom && FREE_DOMAINS.indexOf(dom) === -1 ? el('button', { class: 'lnk', onclick: () => followExclude(f, '도메인') }, dom + ' 도메인 전체 추적 안 함…') : null);
 }
 function renderFollow(main) {
-  main.append(el('div', { class: 'empty', style: 'font-size:12px;padding:4px 2px;text-align:left' }, '내가 마지막으로 보낸 메일에 ' + followDays + '일 넘게 답이 없는 스레드입니다(최근 30일). 상대가 답하거나 휴지통으로 가면 자동으로 사라지고, 무시하면 다시 뜨지 않습니다(누른 직후엔 [되돌리기]가 떠요).'));
-  if (!FOLLOW.length) return main.append(el('div', { class: 'empty' }, '답을 기다리는 메일이 없습니다'));
-  const fresh = FOLLOW.filter(f => !(f.days >= FOLLOW_OLD_DAYS)), old = FOLLOW.filter(f => f.days >= FOLLOW_OLD_DAYS);
-  fresh.forEach(f => main.append(followCard(f)));
-  if (old.length) {
-    const det = el('details', { class: 'old' }, el('summary', {}, '오래된 항목 ' + old.length + '건 (' + FOLLOW_OLD_DAYS + '일 이상)'), old.map(followCard));
-    if (followOldOpen || !fresh.length) det.open = true;
-    det.addEventListener('toggle', () => { followOldOpen = det.open; });
-    main.append(det);
+  main.append(el('div', { class: 'empty', style: 'font-size:12px;padding:4px 2px;text-align:left' }, '내가 마지막으로 보낸 메일에 ' + followDays + '일 넘게 답이 없는 스레드입니다(최근 30일). 상대가 답하거나 휴지통으로 가면 자동으로 사라집니다. 부재중 자동응답은 답으로 치지 않고, 반송되면 "전송 실패"로 따로 표시해요. "이번 건만 무시"는 이 메일만, "이 사람은 추적 안 함"은 그 주소의 모든 메일을 빼요(누른 직후엔 [되돌리기]가 떠요).'));
+  if (!FOLLOW.length) main.append(el('div', { class: 'empty' }, '답을 기다리는 메일이 없습니다'));
+  else {
+    const isOld = f => f.days >= FOLLOW_OLD_DAYS && !f.failed; // 전송 실패는 오래돼도 위에 둔다
+    const fresh = FOLLOW.filter(f => !isOld(f)), old = FOLLOW.filter(isOld);
+    fresh.forEach(f => main.append(followCard(f)));
+    if (old.length) {
+      const det = el('details', { class: 'old' }, el('summary', {}, '오래된 항목 ' + old.length + '건 (' + FOLLOW_OLD_DAYS + '일 이상)'), old.map(followCard));
+      if (followOldOpen || !fresh.length) det.open = true;
+      det.addEventListener('toggle', () => { followOldOpen = det.open; });
+      main.append(det);
+    }
   }
+  main.append(fxPanel());
 }
 
 // ── 최근 자동 처리(규칙이 대신 삭제/보관한 메일) 화면 + 되돌리기 ──
@@ -399,7 +454,13 @@ function card(i) {
 // PEND = 처리 중인 카드(목록 갱신이 되살리지 못하게 거름), RECENT = 방금 끝난 삭제·보관(늦게 도착한 옛 목록이 되살리는 것 방지, 15초)
 const PEND = {}, RECENT = {}, DONE_ST = ['자동삭제', '자동보관', '삭제완료', '보관완료', '발송완료', '종료'];
 function hiddenNow(th) { const p = PEND[th]; if (p && p.remove) return true; const r = RECENT[th]; if (r && Date.now() - r < 15000) return true; delete RECENT[th]; return false; }
-function overlayList(list) { return list.filter(x => !hiddenNow(x.thread)).map(x => PEND[x.thread] && PEND[x.thread].patch ? Object.assign({}, x, PEND[x.thread].patch) : x); }
+const RESTORED = {}; // 되돌리기로 방금 복원한 카드(서버 응답으로 즉시 복원하고, 그 전에 시작된 옛 목록이 덮어써도 15초간 다시 넣는다)
+function insertByDate(arr, it) { let at = arr.findIndex(x => String(x.date) < String(it.date)); if (at < 0) at = arr.length; arr.splice(at, 0, it); }
+function overlayList(list) {
+  const out = list.filter(x => !hiddenNow(x.thread)).map(x => PEND[x.thread] && PEND[x.thread].patch ? Object.assign({}, x, PEND[x.thread].patch) : x);
+  Object.keys(RESTORED).forEach(th => { const r = RESTORED[th]; if (Date.now() - r.t > 15000 || PEND[th]) { delete RESTORED[th]; return; } if (!out.some(x => x.thread === th)) insertByDate(out, r.item); });
+  return out;
+}
 function saveCache() { try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} }
 // 서버가 돌려준 item으로 목록을 고친다. 끝난 상태면 치우고, 아니면(오류·진행중 등) 합쳐 넣는다. 반영하지 못하면 false(호출자가 목록을 다시 읽음)
 function applyServerItem(th, j, snap, idx) {
@@ -423,7 +484,7 @@ async function act(label, action, data, opt) {
   if (optim && th) {
     if (PEND[th]) return; // 이미 처리 중(중복 탭 방지)
     const idx = items.findIndex(x => x.thread === th), snap = idx >= 0 ? items[idx] : null;
-    PEND[th] = optim === 'remove' ? { remove: true } : { patch: optim };
+    delete RESTORED[th]; PEND[th] = optim === 'remove' ? { remove: true } : { patch: optim };
     if (snap) { if (optim === 'remove') items.splice(idx, 1); else items[idx] = Object.assign({}, snap, optim); render(); }
     try {
       const j = await api(action, data);
@@ -467,6 +528,18 @@ function checkRewrites() {
     else { delete REWR[th]; ERRS[th] = { msg: '재작성이 끝나지 못했어요(' + (it.status || '멈춤') + ')' + (memoText(it) ? ': ' + memoText(it) : '') + '. 이전 초안은 Gmail 초안함에 남아 있을 수 있어요' }; }
   });
 }
+// 초안 요청 중인 카드가 있으면(앱이 열려 있고 12분 이내) 목록을 8초마다 다시 읽는다(평소 30초). 호출은 그 동안만, 끝나면 멈춘다
+let fastT = null;
+function wantFast() { return !document.hidden && !locked && !!LS.getItem('tk') && items.some(x => x.status === '초안요청중' && (!x.since || Date.now() - Number(x.since) < 720000)); }
+function fastPoll() {
+  if (wantFast()) { if (!fastT) fastT = setInterval(() => { if (!wantFast()) { clearInterval(fastT); fastT = null; return; } refresh(true, true); }, 8000); }
+  else if (fastT) { clearInterval(fastT); fastT = null; }
+}
+// 첫 초안(재작성 아님)이 완성돼 목록에 도착하면 알린다(재작성은 checkRewrites가 알림)
+function notifyDrafts(prevSt) {
+  const got = items.filter(x => x.status === '초안완료' && prevSt[x.thread] === '초안요청중' && !REWR[x.thread]);
+  if (got.length) toast(got.length === 1 ? '초안이 도착했어요. "초안·발송" 탭에서 확인하세요' : '초안 ' + got.length + '건이 도착했어요. "초안·발송" 탭에서 확인하세요', { ms: 5000 });
+}
 function paintElapsed(n) {
   const since = Number(n.getAttribute('data-since')) || 0, st = n.getAttribute('data-st');
   const sec = since ? Math.max(0, Math.floor((Date.now() - since) / 1000)) : -1;
@@ -498,8 +571,11 @@ function doneToast(d, i, j, folder) {
 async function undoDecide(i, d) {
   if (UNDOING[i.thread]) return; UNDOING[i.thread] = true; toast('되돌리는 중…');
   try {
-    await api('undoDecide', { thread: i.thread });
+    const uj = await api('undoDecide', { thread: i.thread });
     delete RECENT[i.thread]; delete PEND[i.thread];
+    const back = Object.assign({}, i, uj && uj.item ? uj.item : {}, { decision: '', status: '' }); // 목록 재조회를 기다리지 않고 카드를 바로 복원(이후 list로 일치 확인)
+    RESTORED[i.thread] = { item: back, t: Date.now() };
+    items = items.filter(x => x.thread !== i.thread); insertByDate(items, back); saveCache(); render();
     toast(d === '삭제' ? '되돌렸어요 · 받은편지함으로 복구했고 "결정 필요"에 다시 올라와요' : '되돌렸어요 · 보관을 풀었고 "결정 필요"에 다시 올라와요', { ms: 4000 });
     await refreshNow();
   } catch (e) { toast('되돌리지 못했어요: ' + e.message, { ms: 4000 }); }
@@ -890,24 +966,35 @@ function renderLock(app) {
 
 // Gmail 외부 처리 대조: 앱을 열었을 때(또는 돌아왔을 때) 마지막 대조가 3분보다 오래됐으면 첫 화면을 그린 뒤 백그라운드로 한 번만 호출하고,
 // 서버가 닫은 행이 있을 때만 목록을 조용히 새로 고친다(refresh는 PEND/RECENT 가드를 거치므로 방금 누른 카드가 되살아나지 않고, 모달은 #app 밖이라 닫히지 않음). 30초 갱신에서는 호출하지 않는다.
-let rcBusy = false;
+let rcBusy = false, rcRetry = 0;
+// 닫힌 카드는 목록을 다시 읽지 않고 서버가 알려 준 threadId만 로컬에서 치운다(RECENT로 15초간 늦게 도착한 옛 목록이 되살리지 못하게). 구버전 서버(threads 없음)면 예전처럼 목록을 다시 읽는다
+function applyReconcile(j) {
+  if (!j || !(j.closed > 0)) return;
+  if (!Array.isArray(j.threads)) { refreshNow(); toast('Gmail에서 처리된 ' + j.closed + '건을 정리했어요', { ms: 4500 }); return; }
+  if (!j.threads.length) return; // 대체된 이전 행만 닫힘: 보이는 카드는 그대로
+  j.threads.forEach(t => { RECENT[t] = Date.now(); delete ERRS[t]; delete REWR[t]; delete RESTORED[t]; try { LS.removeItem('cc_' + t); } catch (e) {} });
+  items = items.filter(x => j.threads.indexOf(x.thread) === -1); saveCache(); render();
+  toast('Gmail에서 처리된 ' + j.threads.length + '건을 정리했어요', { ms: 4500 });
+}
 async function reconcileSoon() {
   if (rcBusy || locked || !LS.getItem('tk')) return;
   if (Date.now() - Number(LS.getItem('rcAt') || 0) < 180000) return;
-  rcBusy = true;
+  rcBusy = true; let retry = false;
   try {
     const j = await api('reconcile');
-    try { LS.setItem('rcAt', String(Date.now())); } catch (e) {}
-    if (j && j.closed > 0) { await refreshNow(); toast('Gmail에서 처리된 ' + j.closed + '건을 정리했어요', { ms: 4500 }); }
+    if (j && (j.lockBusy || j.throttled)) retry = true; // 락 대기 실패·다른 대조 진행 중: 마지막 대조 시각을 갱신하지 않고 곧 다시 시도
+    else { try { LS.setItem('rcAt', String(Date.now())); } catch (e) {} rcRetry = 0; }
+    applyReconcile(j);
     followScanSoon(false);
   } catch (e) {}
   rcBusy = false;
+  if (retry && rcRetry < 3) { rcRetry++; setTimeout(reconcileSoon, 20000); }
 }
 function startTimer() { clearInterval(timer); timer = setInterval(() => { if (!document.hidden && LS.getItem('tk')) refresh(true); }, 30000); }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); cancelUndo('앱을 나가서 발송을 취소했습니다. 초안은 그대로입니다'); return; }
   if (LS.getItem('fid') && hiddenAt && Date.now() - hiddenAt > 30000) { locked = true; render(); return; }
-  if (LS.getItem('tk') && !locked) { refresh.first = true; refresh(true).then(reconcileSoon); }
+  if (LS.getItem('tk') && !locked) { refresh.first = true; reconcileSoon(); refresh(true); } // 대조는 목록 읽기와 동시에 시작(시트 쓰기는 compare-and-set)
 });
 // ── 웹 푸시 알림 (iOS 16.4+, 홈 화면에 추가된 앱에서만 / 권한 요청은 사용자 탭 직후에만 가능)
 let pushOn = false;
@@ -946,7 +1033,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'refresh' && LS.getItem('tk') && !locked) { refresh.first = true; refresh(true); } });
 }
 render(); checkPush();
-if (LS.getItem('tk') && !locked) { refresh(true).then(reconcileSoon); startTimer(); }
+if (LS.getItem('tk') && !locked) { reconcileSoon(); refresh(true); startTimer(); }
 </script>
 </body>
 </html>
