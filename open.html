@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Gmail에서 열기</title>
+<style>
+:root{--bg:#f6f7f9;--ink:#1b2330;--sub:#5d6878;--line:#dde2ea;--pri:#1f5fbf}
+@media (prefers-color-scheme:dark){:root{--bg:#12161c;--ink:#e7ecf3;--sub:#9aa6b6;--line:#2b3441;--pri:#6aa3f5}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"Noto Sans KR",system-ui,sans-serif}
+main{max-width:480px;margin:0 auto;padding:24px 16px;display:flex;flex-direction:column;gap:12px}
+h1{font-size:1.2rem;margin:0}
+p{margin:0;color:var(--sub);font-size:.9rem}
+a{display:block;padding:14px 10px;border-radius:10px;border:1px solid var(--line);text-align:center;text-decoration:none;color:var(--ink);font-size:1rem}
+a.pri{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:600}
+code{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+  <h1>Gmail에서 이 메일 열기</h1>
+  <p id="msg">링크를 확인하는 중입니다.</p>
+  <a id="thr" class="pri" href="#" hidden>📱 Gmail 앱에서 이 메일 열기 (시험)</a>
+  <a id="app" href="googlegmail://">📱 Gmail 앱만 열기</a>
+  <a id="web" href="#" hidden>🌐 웹으로 열기</a>
+  <p>앱에서 이 메일로 바로 가는 주소는 공식 문서가 없어서 기기에 따라 안 될 수 있습니다. 안 되면 앱만 열고 제목으로 검색하세요.</p>
+</main>
+<script>
+(function(){
+  var m=location.hash.match(/^#t-([0-9a-f]{8,32})$/i);
+  var msg=document.getElementById("msg");
+  if(!m){msg.textContent="대상 메일 정보가 없습니다. 앱만 열 수 있습니다.";return;}
+  var id=m[1].toLowerCase();
+  msg.textContent="아래 버튼을 눌러 주세요.";
+  var t=document.getElementById("thr");t.hidden=false;t.href="googlegmail:///thread?th="+id;
+  var w=document.getElementById("web");w.hidden=false;w.href="https://mail.google.com/mail/u/0/#all/"+id;
+})();
+</script>
+</body>
+</html>
