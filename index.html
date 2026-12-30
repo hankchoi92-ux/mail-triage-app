@@ -886,6 +886,8 @@ function remLabel(m, allDay) {
 }
 const remOpts = allDay => allDay ? [360, 900, 2340, 9540] : [10, 30, 60, 120, 180, 360, 720, 1440, 2880, 4320, 10080, 20160];
 
+// 메일 비서(Claude 아티팩트, 읽기 전용). 본인 로그인 필요, 주소 자체는 비밀 아님
+const ASSISTANT_URL = 'https://claude.ai/artifact/2bLhVD81dyRLBtvkAGG52D';
 function claudeSheet(i) {
   const hist = [];
   const CK = 'cc_' + i.thread; // 상담 내용은 이 기기에 저장해 두고, 삭제·보관하면 지운다
@@ -1129,6 +1131,8 @@ function claudeSheet(i) {
       mkChip('events', '📅 캘린더', () => run('events', '일정 찾는 중'))),
     el('div', { class: 'state', style: 'color:var(--sub);margin-top:4px' }, '첨부파일 분석은 토큰을 많이 써서 자동으로 하지 않고, 누를 때만 실행됩니다. 메일 요약은 카드의 AI 요약 버튼을 쓰세요.'),
     log, el('div', { class: 'g', style: 'display:flex;gap:6px' }, input, el('button', { class: 'b pri', style: 'flex:0 0 72px', onclick: send }, '보내기')),
+    /^[0-9a-f]{8,32}$/i.test(String(i.thread)) ? el('a', { href: ASSISTANT_URL + '#t-' + String(i.thread).toLowerCase(), target: '_blank', rel: 'noopener', style: 'display:block;margin-top:10px;padding:11px 8px;border-radius:10px;border:1px solid var(--pri);color:var(--pri);font-size:15px;text-align:center;text-decoration:none' }, '🔎 메일 비서에서 더 물어보기 (과거 메일 검색)') : null,
+    el('div', { class: 'state', style: 'color:var(--sub)' }, 'Claude 앱이나 claude.ai에서 열리며, 처음에는 로그인과 사용 동의가 필요해요. 비서는 읽기만 하고 발송·삭제는 하지 않아요.'),
     el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '닫기')),
     el('div', { class: 'state', style: 'color:var(--sub)' }, 'Claude는 이 메일 내용만 보고 답하며, 발송·삭제·일정 등록은 직접 버튼을 눌러야 실행됩니다.'));
   (async () => { for (const m of store.slice()) { if (m.c === 'ev') await showEvents(m.x, m); else { const mm = say(m.c, m.x); if (m.k === 'attach') track('attach', mm); hist.push({ role: m.c === 'u' ? 'user' : 'assistant', text: m.x }); } } })();
