@@ -97,6 +97,9 @@ textarea{min-height:110px;resize:vertical}
 .shead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}.shead h2{margin:0}
 .shead button{background:none;border:1px solid var(--line);color:var(--tx);border-radius:10px;padding:10px 14px;min-height:44px;font-size:14px;white-space:nowrap}
 .rw{margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(37,99,235,.1);border:1px solid var(--lnk);color:var(--lnk);font-size:13px}
+.aiu{font-size:11px;color:var(--sub);padding:2px 0 0;line-height:1.4}
+.wi{margin-bottom:10px}.wi .wd{margin-top:2px;font-size:13px;color:var(--tx)}.wi .wm{margin-top:4px;background:none;border:1px solid var(--line);color:var(--sub);border-radius:8px;padding:6px 10px;font-size:12px;min-height:32px}
+.qhint{font-size:13px;color:var(--sub);margin-top:6px;min-height:1.3em}
 .warnbox{margin-top:10px;padding:10px;border-radius:10px;background:rgba(217,119,6,.14);border:1px solid var(--warn);color:var(--tx);font-size:14px}
 details.old>summary{cursor:pointer;color:var(--sub);font-size:14px;padding:12px 4px;min-height:44px}
 .rc2{font-size:13px;color:var(--sub);line-height:1.5;margin-bottom:4px}.rc2 b{display:block;font-weight:600}.rc2 .ad{display:block;margin:0;color:var(--tx)}
@@ -116,6 +119,9 @@ const LS = window.localStorage;
 const SUMC = {}, BODYC = {}, OPENB = {}, OPENS = {}, SUMLOAD = {}, CARDUI = {}; // 카드의 본문·AI 요약 내용과 펼침 상태(이 화면을 연 동안 유지)
 let syncing = false, stMsg = '', stErr = false, stTimer = null;
 let items = (() => { try { return LS.getItem('tk') ? JSON.parse(LS.getItem('cache') || '[]') : []; } catch (e) { return []; } })(), tab = 'todo', busy = false, timer = null; let watchWarn = '';
+let BUDGET = null, QUICK = (() => { try { return JSON.parse(LS.getItem('quick') || '[]'); } catch (e) { return []; } })(); // 서버가 list로 알려 주는 호출 예산(숫자만)과 빠른 답장 칩 목록(문구는 서버 한 곳에서 관리)
+const QUICK_PREFIX = '[빠른 답장] ';
+function budgetText(b) { b = b || BUDGET; if (!b) return ''; return 'AI 사용 ' + b.used + '/' + b.max + (b.wait ? ' · 대기 ' + b.wait + '건' : '') + (b.pause ? ' · 자동 준비 일시 중지' : ''); }
 let locked = !!window.localStorage.getItem('fid'), hiddenAt = 0;
 const LBLREC = (() => { try { return JSON.parse(LS.getItem('lblrec') || '{}'); } catch (e) { return {}; } })(), RECBADGE = {}; let LBLQ = []; // 추천 폴더는 이 기기에도 저장해 다시 열어도 바로 보이게 한다
 async function runLblQ() { const q = LBLQ; LBLQ = []; for (const f of q) await f(); }
@@ -192,7 +198,7 @@ async function refresh(quiet, fast) {
   refresh.first = false;
   if (show) { clearTimeout(stTimer); syncing = true; stMsg = '새로 가져오는 중…'; stErr = false; render(); }
   let ok = true;
-  let sj = null; try { if (show) { try { sj = await api('sync', quiet ? {} : { manual: true }); } catch (e) {} if (!quiet) followScanSoon(true); } const lr = await api('list'); const prevSt = {}; items.forEach(x => { prevSt[x.thread] = x.status; }); items = overlayList(lr.items); notifyDrafts(prevSt); Object.keys(ERRS).forEach(t => { if (!items.some(x => x.thread === t)) delete ERRS[t]; }); checkRewrites(); try { const live = new Set(items.map(x => 'cc_' + x.thread)); Object.keys(LS).filter(k => k.startsWith('cc_') && !live.has(k)).forEach(k => LS.removeItem(k)); } catch (e) {} try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (!quiet) toast(sj && sj.reconciled > 0 ? '새로고침 완료 · Gmail에서 처리된 ' + sj.reconciled + '건을 정리했어요' : '새로고침 완료', { ms: sj && sj.reconciled > 0 ? 4500 : 0 }); }
+  let sj = null; try { if (show) { try { sj = await api('sync', quiet ? {} : { manual: true }); } catch (e) {} if (!quiet) followScanSoon(true); } const lr = await api('list'); const prevSt = {}; items.forEach(x => { prevSt[x.thread] = x.status; }); items = overlayList(lr.items); notifyDrafts(prevSt); Object.keys(ERRS).forEach(t => { if (!items.some(x => x.thread === t)) delete ERRS[t]; }); checkRewrites(); try { const live = new Set(items.map(x => 'cc_' + x.thread)); Object.keys(LS).filter(k => k.startsWith('cc_') && !live.has(k)).forEach(k => LS.removeItem(k)); } catch (e) {} try { LS.setItem('cache', JSON.stringify(items)); } catch (e) {} watchWarn = lr.watchWarn || ''; if (lr.budget) BUDGET = lr.budget; if (Array.isArray(lr.quick) && lr.quick.length) { QUICK = lr.quick; try { LS.setItem('quick', JSON.stringify(QUICK)); } catch (e) {} } if (!quiet) toast(sj && sj.reconciled > 0 ? '새로고침 완료 · Gmail에서 처리된 ' + sj.reconciled + '건을 정리했어요' : '새로고침 완료', { ms: sj && sj.reconciled > 0 ? 4500 : 0 }); }
   catch (e) { ok = false; toast(e.message); stMsg = '오류: ' + e.message; stErr = true; }
   busy = false; syncing = false; if (ok && !fast) loadFollow();
   if (show) { if (ok) { stMsg = '새로고침 완료'; stErr = false; } stTimer = setTimeout(() => { stMsg = ''; stErr = false; if (!locked) render(); }, ok ? 1800 : 5000); } else if (ok) stMsg = '';
@@ -210,6 +216,7 @@ function render() {
   setBadge(cnt.todo + cnt.draft);
   app.append(el('header', {},
     el('div', { class: 'row' }, el('h1', {}, '메일 정리'), el('div', { class: 'tools' }, el('button', { class: 'ib', onclick: openAutoLog, 'aria-label': '최근 자동 처리', title: '최근 자동 처리' }, '🗂'), el('button', { class: 'ib', onclick: togglePush, 'aria-label': pushOn ? '알림 끄기' : '알림 켜기', title: pushOn ? '알림 끄기' : '알림 켜기' }, pushOn ? '🔔' : '🔕'), window.PublicKeyCredential ? el('button', { class: 'ib', onclick: toggleFaceId, 'aria-label': LS.getItem('fid') ? 'Face ID 잠금 끄기' : 'Face ID 잠금 켜기', title: LS.getItem('fid') ? 'Face ID 잠금 끄기' : 'Face ID 잠금 켜기' }, LS.getItem('fid') ? '🔒' : '🔓') : null, el('button', { class: 'ib', onclick: () => refresh(false), 'aria-label': '새로고침', title: '새로고침' }, el('span', { class: syncing ? 'spin' : '' }, '⟳')))),
+    BUDGET ? el('div', { class: 'aiu', role: 'status', 'aria-label': 'AI 사용량' }, budgetText()) : null,
     stMsg ? el('div', { class: 'stbar' + (stErr ? ' err' : ''), role: 'status' }, stMsg) : null,
     el('nav', { 'aria-label': '메일 분류' }, [['todo', '결정 필요'], ['draft', '초안·발송'], ['wait', '진행중']].map(([k, n]) =>
       el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n, cnt[k] ? el('span', { class: 'n' }, String(cnt[k])) : null))
@@ -636,12 +643,80 @@ function openSheet(...kids) {
 function closeSheet() { $('#sheet').style.display = 'none'; $('#bg').style.display = 'none'; $('#sheet').style.pointerEvents = ''; $('#bg').style.pointerEvents = ''; }
 
 function replySheet(i) {
-  const instr = el('textarea', { placeholder: '무슨 내용으로 답할지, 꼭 넣거나 빼야 할 것' }, i.instr || '');
+  const instr = el('textarea', { placeholder: '무슨 내용으로 답할지, 꼭 넣거나 빼야 할 것' }, String(i.instr || '').indexOf(QUICK_PREFIX) === 0 ? '' : (i.instr || ''));
   const tone = el('input', { placeholder: '예: 정중한 존댓말 / 친근한 반말', value: i.tone || '' });
+  let quick = ''; // 고른 빠른 답장 칩(없으면 직접 작성)
+  const hint = el('div', { class: 'qhint' });
+  const chipEls = {}, okBtn = el('button', { class: 'b pri' }, '초안 만들기');
+  const pick = k => {
+    quick = (k === '직접 작성' || k === quick) ? '' : k;
+    Object.keys(chipEls).forEach(n => chipEls[n].classList.toggle('on', n === quick || (!quick && n === '직접 작성' && k === '직접 작성')));
+    instr.disabled = !!quick; instr.style.opacity = quick ? '.5' : '';
+    const q = QUICK.find(x => x.key === quick);
+    hint.textContent = quick ? '「' + quick + '」: ' + (q ? q.hint : '') + ' · 연락처의 호칭·어투로 짧게 쓰고, 날짜·금액은 넣지 않아요. 만든 뒤 내용을 고칠 수 있어요(AI 호출 없음)' : '';
+    okBtn.textContent = quick ? '빠른 답장 초안 만들기' : '초안 만들기';
+    if (!quick && k === '직접 작성') instr.focus();
+  };
+  const chips = QUICK.length ? el('div', { class: 'chips qchips', role: 'group', 'aria-label': '빠른 답장 문구' }, QUICK.map(q => { const c = el('button', { type: 'button', class: 'chip', onclick: () => pick(q.key) }, q.key); chipEls[q.key] = c; return c; }).concat([(() => { const c = el('button', { type: 'button', class: 'chip', onclick: () => pick('직접 작성') }, '직접 작성'); chipEls['직접 작성'] = c; return c; })()])) : null;
+  okBtn.onclick = async () => {
+    closeSheet();
+    if (quick) {
+      const k = quick;
+      return act('빠른 답장 만드는 중', 'quickReply', { thread: i.thread, key: k, tone: tone.value }, { optimistic: { decision: '답장', status: '초안요청중', memo: '', instr: QUICK_PREFIX + k, tone: tone.value, since: Date.now() }, fail: '빠른 답장을 만들지 못했어요',
+        done: j => { if (j && j.item && j.item.status === '초안완료') toast('빠른 답장 초안을 만들었어요 — 내용을 확인하고 발송하세요', { ms: 4000 }); } });
+    }
+    await act('초안 요청하는 중', 'reply', { thread: i.thread, instr: instr.value, tone: tone.value }, { optimistic: { decision: '답장', status: '초안요청중', memo: '', instr: instr.value, tone: tone.value, since: Date.now() }, fail: '초안을 요청하지 못했어요' });
+  };
   openSheet(el('h2', {}, '답장 지시'), el('div', { class: 'from' }, (i.senderName || i.from) + ' · ' + i.subject),
+    chips ? el('label', {}, '빠른 답장(누르면 바로 짧은 초안)') : null, chips, chips ? hint : null,
     el('label', {}, '답장지시'), instr, el('label', {}, '어투'), tone,
-    el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '닫기'),
-      el('button', { class: 'b pri', onclick: async () => { closeSheet(); await act('초안 요청하는 중', 'reply', { thread: i.thread, instr: instr.value, tone: tone.value }, { optimistic: { decision: '답장', status: '초안요청중', memo: '', instr: instr.value, tone: tone.value, since: Date.now() }, fail: '초안을 요청하지 못했어요' }); } }, '초안 만들기')));
+    el('div', { class: 'btns' }, el('button', { class: 'b', onclick: closeSheet }, '닫기'), okBtn));
+}
+
+// ── 발송 전 실수 검사(규칙 기반, 순수 함수). 차단이 아니라 확인이며 틀릴 수 있다. 인용문('>' 줄·'…작성:' 아래)은 검사에서 뺀다.
+// d = 서버 draft 응답(atts 첨부 수, created 작성 시각, rcptN 받는 사람 수, origOthers 원 메일의 다른 수신자 수, hon 연락처 호칭), text = 화면의 본문, item = 목록 항목
+const CHK_CUT_RE = /^\s*(.*(님이 작성|작성)\s*[:：]\s*$|.*\bwrote\s*:\s*$|-{2,}\s*(Original Message|원본 메시지|Forwarded message)|보낸\s*사람\s*:|From:\s)/i;
+const CHK_SIGN_RE = /^\s*(--\s*$|.{1,30}\s(드림|올림)\s*$)/;
+const CHK_ATTACH_SAY_RE = /첨부\s*(드리겠|드립|드려|드렸|드림|해\s*드|했습니다|하였습니다|합니다|할게요|할께요)|파일(을)?\s*보내\s*드(립|리겠|렸)/;
+const CHK_PLACEHOLDER_RE = /○{2,}|□{2,}|(^|[^A-Za-z])(O{3,}|X{3,})(?![A-Za-z])|\[확인 필요/g;
+const CHK_DATEWORD_RE = /오늘|내일|금일|명일|모레/;
+function checkSplit(text) { // main = 인용 제외 전체(서명 포함), body = main에서 서명 줄부터 뺀 본문
+  const lines = String(text || '').replace(/\r/g, '').split('\n'), main = [], body = []; let signed = false;
+  for (const ln of lines) {
+    if (CHK_CUT_RE.test(ln)) break;
+    if (/^\s*>/.test(ln)) continue;
+    main.push(ln);
+    if (!signed && CHK_SIGN_RE.test(ln)) signed = true;
+    if (!signed) body.push(ln);
+  }
+  return { main: main.join('\n'), body: body.join('\n') };
+}
+function kstDay(ms) { try { return new Date(ms).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }); } catch (e) { const d = new Date(ms); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); } }
+function honMismatch(body, hon) { // 확신이 낮으면 false: 첫 줄이 '…님,' 꼴이고 연락처 호칭과 서로 포함 관계가 아닐 때만
+  hon = String(hon || '').trim(); if (!hon) return null;
+  const first = String(body || '').split('\n').find(l => l.trim()) || '';
+  const m = /^\s*([^,，\n]{1,20}?)\s*[,，]/.exec(first); const cand = m ? m[1].trim() : '';
+  if (!cand || !/님$/.test(cand)) return null;
+  const nz = t => t.replace(/\s+/g, '').replace(/(님|께서|께)$/, ''); const a = nz(cand), b = nz(hon);
+  if (!a || !b || a.includes(b) || b.includes(a)) return null;
+  return cand;
+}
+function sendChecks(d, text, item, now) {
+  d = d || {}; now = now || new Date(); const out = [], parts = checkSplit(text);
+  // ② 미완성 표현(기존 [확인 필요 경고와 통합 — 한 개의 경고로)
+  const found = []; let at = -1, mm; CHK_PLACEHOLDER_RE.lastIndex = 0;
+  while ((mm = CHK_PLACEHOLDER_RE.exec(parts.main))) { const tok = mm[0].replace(/^[^○□OX\[]/, ''); if (found.indexOf(tok) < 0) found.push(tok); if (at < 0) at = String(text).indexOf(tok); if (mm[0] === '') CHK_PLACEHOLDER_RE.lastIndex++; }
+  if (found.length) out.push({ id: 'placeholder', title: '미완성 표현이 있습니다', detail: found.map(t => '"' + t + '"').join(', ') + ' 표시가 남아 있어요. 그대로 보내면 이 문구가 상대에게 갑니다. 먼저 고치는 걸 권해요.', at });
+  // ① 첨부 언급인데 첨부 0개(상대 첨부를 가리키는 '첨부해 주신'·'첨부하신' 등은 규칙에 걸리지 않는다)
+  if (d.atts === 0 && CHK_ATTACH_SAY_RE.test(parts.body)) out.push({ id: 'attach', title: '첨부파일이 없습니다', detail: '본문에 첨부를 보낸다는 표현이 있는데 이 초안에는 첨부파일이 없어요. 이 앱에서는 첨부를 추가할 수 없으니, 필요하면 Gmail 초안함에서 첨부한 뒤 보내세요.', at: -1 });
+  // ③ 초안이 오늘이 아닌 날 작성됐는데 본문에 상대적 날짜 표현
+  let created = Number(d.created) || 0; if (!created && item && item.date) { const t = Date.parse(String(item.date).replace(' ', 'T') + ':00+09:00'); if (t) created = t; }
+  if (created && kstDay(created) !== kstDay(now.getTime())) { const w = CHK_DATEWORD_RE.exec(parts.body); if (w) out.push({ id: 'date', title: '날짜 표현을 다시 확인하세요', detail: '"' + w[0] + '" 같은 표현이 있는데 이 초안은 ' + kstDay(created) + '에 작성됐어요. 오늘 기준으로 맞는지 확인하세요.', at: String(text).indexOf(w[0]) }); }
+  // ④ 원 메일에 다른 수신자가 있는데 초안 받는 사람이 1명(대량 메일은 제외)
+  if (typeof d.origOthers === 'number' && d.origOthers >= 1 && d.origOthers <= 8 && d.rcptN === 1) out.push({ id: 'rcpt', title: '전체 답장이 필요한지 확인하세요', detail: '원 메일에는 다른 수신자가 ' + d.origOthers + '명 더 있는데 이 초안은 1명에게만 가요. 모두에게 알려야 하면 Gmail 초안함에서 받는 사람을 추가하세요.', at: -1 });
+  // ⑤ 호칭 불일치(확신 낮으면 경고하지 않음)
+  const cand = honMismatch(parts.body, d.hon); if (cand) out.push({ id: 'hon', title: '호칭을 확인하세요', detail: '첫 줄은 "' + cand + '"인데 연락처의 호칭은 "' + d.hon + '"예요. 다른 사람에게 보내는 건 아닌지 확인하세요.', at: 0 });
+  return out;
 }
 
 async function draftSheet(i) {
@@ -678,23 +753,32 @@ async function draftSheet(i) {
     sendBtn.disabled = true; // 이중 탭 방지
     closeSheet(); startUndoSend(i, d, body.value); // 누른 순간의 본문을 그대로 쓴다
   };
-  const showWarn = () => {
+  const ignored = {}; // 이 시트에서 사용자가 무시한 경고(같은 경고를 다시 띄우지 않음)
+  const showWarn = ws => { // 경고는 차단이 아니라 확인이다: 목록을 한 번에 보여 주고 개별 무시·수정하러 가기·그대로 발송
     warn.textContent = '';
-    warn.append(el('b', {}, '⚠ 초안에 "[확인 필요" 표시가 남아 있어요.'), el('div', { style: 'margin-top:4px' }, '그대로 보내면 이 문구가 상대에게 갑니다. 먼저 고치는 걸 권해요.'),
+    ws.forEach(x => {
+      const row = el('div', { class: 'wi' }, el('b', {}, '⚠ ' + x.title), el('div', { class: 'wd' }, x.detail),
+        el('button', { type: 'button', class: 'wm', onclick: () => { ignored[x.id] = true; row.remove(); if (!warn.querySelector('.wi')) warn.style.display = 'none'; } }, '이 경고 무시'));
+      warn.append(row);
+    });
+    const first = ws.find(x => x.at >= 0);
+    warn.append(el('div', { class: 'state', style: 'color:var(--sub)' }, '간단한 규칙으로 찾은 것이라 틀릴 수 있어요. 보내기 전 확인용입니다.'),
       el('div', { class: 'btns' },
-        el('button', { class: 'b pri', onclick: () => { warn.style.display = 'none'; const k = body.value.indexOf('[확인 필요'); body.focus(); try { body.setSelectionRange(Math.max(0, k), Math.max(0, k)); } catch (e) {} } }, '수정하러 가기'),
-        el('button', { class: 'b', onclick: () => { warn.style.display = 'none'; fire(); } }, '그대로 발송')));
+        el('button', { class: 'b pri', onclick: () => { warn.style.display = 'none'; const k = first ? first.at : 0; body.focus(); try { body.setSelectionRange(Math.max(0, k), Math.max(0, k)); } catch (e) {} } }, '수정하러 가기'),
+        el('button', { class: 'b', onclick: () => { ws.forEach(x => { ignored[x.id] = true; }); warn.style.display = 'none'; fire(); } }, '그대로 발송')));
     warn.style.display = 'block'; if (warn.scrollIntoView) warn.scrollIntoView({ block: 'center' });
   };
   const sendBtn = el('button', { class: 'b pri', onclick: async () => {
     if (sendBtn.disabled) return;
     if (!d.to) return toast('받는 사람이 비어 있습니다. Gmail 초안함에서 받는 사람을 확인하세요');
     if (SENDING[th] || undoSend) return toast(undoSend ? '다른 메일이 발송 대기 중입니다. 먼저 취소하거나 기다려 주세요' : '이미 발송 대기·진행 중입니다');
-    if (/\[확인 필요/.test(body.value)) return showWarn();
+    const ws = sendChecks(d, body.value, i).filter(x => !ignored[x.id]);
+    if (ws.length) return showWarn(ws);
     fire();
   } }, '발송');
   openSheet(el('div', { class: 'shead' }, el('h2', {}, '답장 초안'), el('button', { type: 'button', onclick: closeSheet }, '닫기')),
     el('div', { class: 'rc2' }, el('b', {}, '받는 사람 '), rcptEls(d.to)), d.cc ? el('div', { class: 'rc2' }, el('b', {}, '참조(CC) '), rcptEls(d.cc)) : null, el('div', { class: 'subj' }, d.subject),
+    i.memo === '빠른 답장' ? el('div', { class: 'state', style: 'color:var(--sub)' }, '빠른 답장 문구예요(AI 호출 없이 짧게 만들었어요). 내용을 확인하고 필요하면 고치세요.') : null,
     el('label', {}, '본문 (수정 가능)'), body,
     el('div', { class: 'btns' },
       el('button', { class: 'b', onclick: () => { rwBox.style.display = rwBox.style.display === 'none' ? 'block' : 'none'; if (rwBox.style.display === 'block') rw.focus(); } }, '재작성'),
