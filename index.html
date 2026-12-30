@@ -428,7 +428,7 @@ function card(i) {
   }
   const c = el('div', { class: 'card' },
     el('div', { class: 'meta' }, i.date, recBadge, i.status ? el('span', { class: 'badge' }, i.status) : null),
-    who, el('div', { class: 'from' }, i.from), el('div', { class: 'subj' }, i.subject), el('div', { class: 'snip' }, i.snippet), el('div', { class: 'row2' }, toggle, sumBtn), bodyBox, sumBox);
+    who, el('div', { class: 'from' }, i.from), el('div', { class: 'subj' }, i.subject), el('div', { class: 'snip' }, i.snippet), el('div', { class: 'row2' }, /^[0-9a-f]{8,32}$/i.test(String(i.thread)) ? el('a', { class: 'lnk', href: 'x-safari-https://mail.google.com/mail/mu/mp/#cv/%5Eall/' + String(i.thread).toLowerCase(), style: 'text-decoration:none' }, 'Gmail에서 열기') : toggle, sumBtn), bodyBox, sumBox);
   if (memoText(i)) c.append(el('div', { class: 'state' }, memoText(i)));
   if (ERRS[i.thread]) c.append(errBox(i.thread));
   const g = group(i);
